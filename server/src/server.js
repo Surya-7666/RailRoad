@@ -12,12 +12,13 @@ if (env.NODE_ENV !== 'production') {
 async function startServer() {
   try {
     await mongoose.connect(env.MONGODB_URI, {
-      family: 4, // Prevents IPv6 TLS ECONNRESET on Windows / cloud containers
+      family: 4, // Prevents IPv6 TLS ECONNRESET on Windows / mobile hotspots
       serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000
     });
     console.log('✅ Connected to MongoDB');
 
+    // Run seeding & cache cleanup safely so transient network resets never crash startup
     try {
       await ensureTransferHubsSeeded();
     } catch (seedErr) {
@@ -33,9 +34,8 @@ async function startServer() {
       }
     }
 
-    const host = '0.0.0.0';
-    app.listen(env.PORT, host, () => {
-      console.log(`🚀 RailRoad Live API running on http://${host}:${env.PORT}`);
+    app.listen(env.PORT, () => {
+      console.log(`🚀 RailRoad Live API running at http://localhost:${env.PORT}`);
     });
   } catch (error) {
     console.error('❌ Failed to start server:', error.message);
