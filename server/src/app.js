@@ -7,11 +7,25 @@ import routeRoutes from './routes/routeRoutes.js';
 
 const app = express();
 
+// Required behind Render / reverse proxies so express-rate-limit reads client IPs cleanly
+app.set('trust proxy', 1);
+
+const allowedOrigins = String(env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((url) => url.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 // Security & CORS headers
 app.use(helmet());
 app.use(
   cors({
-    origin: env.CLIENT_URL,
+    origin(origin, callback) {
+      // Allow server-to-server / health checks with no Origin header, or whitelisted frontends
+      if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
     credentials: true
   })
 );
@@ -33,7 +47,7 @@ const apiLimiter = rateLimit({
 
 app.use('/api', apiLimiter);
 
-// Health check
+// Health check (for Render & UptimeRobot keep-alive pings)
 app.get('/api/health', (_req, res) => {
   res.status(200).json({
     success: true,

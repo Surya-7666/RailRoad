@@ -1,7 +1,14 @@
 import { getIdToken } from '../config/firebase';
 
-const API_BASE = '/api/routes';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/routes').replace(/\/+$/, '');
 const sessionScheduleCache = new Map();
+
+function buildApiUrl(path) {
+  const base = API_BASE.startsWith('http')
+    ? API_BASE
+    : `${window.location.origin}${API_BASE}`;
+  return new URL(`${base}${path}`);
+}
 
 async function getAuthHeaders() {
   const token = await getIdToken();
@@ -17,7 +24,7 @@ export async function fetchStationSuggestions(
   query,
   { localOnly = false, signal = undefined } = {}
 ) {
-  const url = new URL(`${window.location.origin}${API_BASE}/stations`);
+  const url = buildApiUrl('/stations');
   if (query && query.trim()) {
     url.searchParams.set('q', query.trim());
   }
@@ -34,7 +41,7 @@ export async function fetchStationSuggestions(
 }
 
 export async function fetchAirportSuggestions(query, { signal = undefined } = {}) {
-  const url = new URL(`${window.location.origin}${API_BASE}/airports`);
+  const url = buildApiUrl('/airports');
   if (query && query.trim()) {
     url.searchParams.set('q', query.trim());
   }
@@ -102,7 +109,7 @@ export function streamMultiModalSearch(
   },
   handlers = {}
 ) {
-  const url = new URL(`${window.location.origin}${API_BASE}/search/stream`);
+  const url = buildApiUrl('/search/stream');
   url.searchParams.set('originCode', originCode);
   url.searchParams.set('destinationCode', destinationCode);
   url.searchParams.set('travelDate', travelDate);
@@ -200,7 +207,7 @@ export async function fetchTrainClassesByQuota({
   quota = 'GN',
   forceRefresh = false
 }) {
-  const url = new URL(`${window.location.origin}${API_BASE}/train-classes`);
+  const url = buildApiUrl('/train-classes');
   url.searchParams.set('trainNo', trainNo);
   url.searchParams.set('from', from);
   url.searchParams.set('to', to);
@@ -229,7 +236,7 @@ export async function fetchTrainSchedule({
     return sessionScheduleCache.get(cacheKey);
   }
 
-  const url = new URL(`${window.location.origin}${API_BASE}/train-schedule`);
+  const url = buildApiUrl('/train-schedule');
   url.searchParams.set('trainNo', cleanNo);
   if (travelDate) {
     url.searchParams.set('date', travelDate);
