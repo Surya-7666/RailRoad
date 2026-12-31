@@ -1,0 +1,35 @@
+{
+  "name": "railroad-server",
+  "version": "1.0.0",
+  "description": "RailRoad Multi-Modal Travel Rescue Backend API",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "seed": "node src/seeds/hubsSeed.js"
+  },
+  "keywords": [
+    "railroad",
+    "transit",
+    "intermodal",
+    "indian-railways",
+    "routing"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.6",
+    "firebase-admin": "^13.0.2",
+    "helmet": "^8.3.1",
+    "ioredis": "^6.2.0",
+    "mongoose": "^8.24.15",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
