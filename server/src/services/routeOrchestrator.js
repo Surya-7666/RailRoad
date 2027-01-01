@@ -574,7 +574,7 @@ export async function searchFlightAndBusRoutes({
     state: '',
     busHubCity: toCode,
     busStandName: `${toCode} Central Bus Stand`,
-    airportToBusBufferMins: 90,
+    airportToBusBufferMins: 60,
     gatewayDestinations: []
   };
 
@@ -591,11 +591,18 @@ export async function searchFlightAndBusRoutes({
   const originBusHubCity = originAirport.busHubCity || originAirport.city;
   const destBusHubCity = destAirport.busHubCity || destAirport.city;
 
+  // Asymmetric buffers:
+  // 1. Pre-takeoff (BUS_TO_FLIGHT) needs strict check-in + traffic protection (105m+)
+  // 2. Post-landing (FLIGHT_TO_BUS) needs only 60m comfortable buffer (or 45m tight transfer)
   const minOriginBufferMins = Math.max(
     105,
     (Number(originAirport.airportToBusBufferMins) || 90) + 15
   );
-  const minDestBufferMins = Number(destAirport.airportToBusBufferMins) || 90;
+  const standardDestBufferMins = Math.min(
+    60,
+    Math.max(50, Number(destAirport.airportToBusBufferMins) || 60)
+  );
+  const tightDestBufferMins = 45;
 
   const [
     flightRes,
@@ -818,21 +825,27 @@ export async function searchFlightAndBusRoutes({
           const busDepMins = parseTimeToMinutes(bus.departureTime);
           const busAbsDepMins = bus.dayOffset * 1440 + busDepMins;
           const layoverMinutes = busAbsDepMins - flightAbsArrMins;
-          return { bus, layoverMinutes };
+          const isTightTransfer =
+            layoverMinutes >= tightDestBufferMins && layoverMinutes < standardDestBufferMins;
+          return { bus, layoverMinutes, isTightTransfer };
         })
         .filter(
           ({ bus, layoverMinutes }) =>
             (bus.seatsAvailable || 0) > 0 &&
-            layoverMinutes >= minDestBufferMins &&
-            layoverMinutes <= 8 * 60
+            layoverMinutes >= tightDestBufferMins &&
+            layoverMinutes <= 6 * 60
         )
         .sort((a, b) => a.layoverMinutes - b.layoverMinutes)
-        .slice(0, 2);
+        .slice(0, 3);
 
-      for (const { bus, layoverMinutes } of compatibleBuses) {
+      for (const { bus, layoverMinutes, isTightTransfer } of compatibleBuses) {
         const totalDurationMinutes =
           Number(flt.durationMinutes) + layoverMinutes + Number(bus.durationMinutes || 0);
         const totalFareInr = (Number(flt.fareInr) || 0) + (Number(bus.fareInr) || 0);
+        const netSlackMinutes = Math.max(0, layoverMinutes - standardDestBufferMins);
+        const transferStatusLabel = isTightTransfer
+          ? 'Tight transfer (cabin bag)'
+          : `${netSlackMinutes}m transfer cushion`;
 
         stitchedFlightBus.push({
           id: `fltbus_${flt.identifier.replace(/\s+/g, '')}_${bus.identifier}_${fIdx}`,
@@ -844,7 +857,8 @@ export async function searchFlightAndBusRoutes({
           finalDestinationCity: cleanFinalCity,
           roadDistanceKm: gatewayMeta?.distanceKm || 0,
           layoverMinutes,
-          netSlackMinutes: layoverMinutes - minDestBufferMins,
+          netSlackMinutes,
+          isTightTransfer,
           totalDurationMinutes,
           totalFareInr,
           isLiveFare: Boolean(flt.isLiveFare),
@@ -866,7 +880,7 @@ export async function searchFlightAndBusRoutes({
               arrivalTime: bus.departureTime,
               durationMinutes: layoverMinutes,
               fareInr: 0,
-              availabilityStatus: `${layoverMinutes - minDestBufferMins}m safety cushion`
+              availabilityStatus: transferStatusLabel
             },
             {
               mode: 'BUS',
