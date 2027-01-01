@@ -125,6 +125,8 @@ export default function App() {
   const resultsRef = useRef(null);
   const streamCloseRef = useRef(null);
   const userSelectedTabRef = useRef(false);
+  const lastLiveSyncAtRef = useRef(0);
+  const syncFnRef = useRef(null);
 
   useEffect(() => {
     resultsRef.current = results;
@@ -191,27 +193,6 @@ export default function App() {
     loadSavedTrips();
   }, [user]);
 
-  // 45-second visibility-aware real-time seat & fare auto-sync for Train & Bus Search
-  useEffect(() => {
-    if (view !== 'SEARCH' || !user || !results?.travelDate) return;
-
-    const intervalId = setInterval(() => {
-      if (document.visibilityState === 'visible' && !loading && !streamingProgress) {
-        syncVisibleRoutesLive();
-      }
-    }, 45000);
-
-    return () => clearInterval(intervalId);
-  }, [
-    view,
-    user,
-    results?.travelDate,
-    results?.origin?.code,
-    results?.destination?.code,
-    loading,
-    streamingProgress
-  ]);
-
   async function syncVisibleRoutesLive() {
     const current = resultsRef.current;
     if (!current?.tiers || !current?.travelDate || syncingLive) return;
@@ -253,6 +234,7 @@ export default function App() {
     const busesPayload = Array.from(busMapInput.values());
     if (trainsPayload.length === 0 && busesPayload.length === 0) return;
 
+    lastLiveSyncAtRef.current = Date.now();
     setSyncingLive(true);
     try {
       const updated = await refreshLiveRoutes({
@@ -368,6 +350,55 @@ export default function App() {
       setSyncingLive(false);
     }
   }
+
+  syncFnRef.current = syncVisibleRoutesLive;
+
+  // Jittered (45–55s) visibility-aware auto-sync so 100+ open tabs never spike simultaneously
+  useEffect(() => {
+    if (view !== 'SEARCH' || !user || !results?.travelDate) return;
+
+    let timeoutId = null;
+    let cancelled = false;
+
+    const scheduleNextSync = () => {
+      const jitterMs = 45000 + Math.floor(Math.random() * 10000);
+      timeoutId = setTimeout(() => {
+        if (cancelled) return;
+        if (document.visibilityState === 'visible' && !loading && !streamingProgress) {
+          syncFnRef.current?.();
+        }
+        scheduleNextSync();
+      }, jitterMs);
+    };
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        !loading &&
+        !streamingProgress &&
+        Date.now() - lastLiveSyncAtRef.current >= 45000
+      ) {
+        syncFnRef.current?.();
+      }
+    };
+
+    scheduleNextSync();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    view,
+    user,
+    results?.travelDate,
+    results?.origin?.code,
+    results?.destination?.code,
+    loading,
+    streamingProgress
+  ]);
 
   async function loadSavedTrips() {
     setLoadingSaved(true);
@@ -507,6 +538,7 @@ export default function App() {
       forceRefresh
     });
 
+    lastLiveSyncAtRef.current = Date.now();
     setResults(data);
 
     if (!userSelectedTabRef.current) {
@@ -657,6 +689,7 @@ export default function App() {
           }
         },
         onDone: (finalPayload) => {
+          lastLiveSyncAtRef.current = Date.now();
           setLoading(false);
           setStreamingProgress(false);
           streamCloseRef.current = null;

@@ -17,6 +17,67 @@ import { filterParetoOptimal } from '../algorithms/paretoFilter.js';
 import { rankWithTopsis } from '../algorithms/topsisRanker.js';
 import { getWithSwrCache } from './cache/swrCacheService.js';
 
+// 12-hour in-memory cache for major railway junction hubs
+const HUB_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+let cachedMajorHubs = null;
+let cachedMajorHubsAt = 0;
+let inFlightHubLoad = null;
+
+async function getAllMajorHubs() {
+  const now = Date.now();
+  if (cachedMajorHubs && now - cachedMajorHubsAt < HUB_CACHE_TTL_MS) {
+    return cachedMajorHubs;
+  }
+
+  if (inFlightHubLoad) {
+    return inFlightHubLoad;
+  }
+
+  inFlightHubLoad = (async () => {
+    try {
+      const hubs = await Hub.find({ isMajorJunction: true }).lean();
+      cachedMajorHubs = hubs;
+      cachedMajorHubsAt = Date.now();
+      return hubs;
+    } finally {
+      inFlightHubLoad = null;
+    }
+  })();
+
+  return inFlightHubLoad;
+}
+
+// Global semaphore to cap simultaneous upstream provider calls (protects 512 MB RAM & API quotas)
+const MAX_CONCURRENT_OUTBOUND = 10;
+let activeOutboundCalls = 0;
+const outboundWaitQueue = [];
+
+function runWithOutboundSlot(taskFn) {
+  return new Promise((resolve, reject) => {
+    const execute = async () => {
+      activeOutboundCalls += 1;
+      try {
+        const result = await taskFn();
+        resolve(result);
+      } catch (err) {
+        reject(err);
+      } finally {
+        activeOutboundCalls = Math.max(0, activeOutboundCalls - 1);
+        if (outboundWaitQueue.length > 0) {
+          const next = outboundWaitQueue.shift();
+          next();
+        }
+      }
+    };
+
+    if (activeOutboundCalls < MAX_CONCURRENT_OUTBOUND) {
+      execute();
+    } else {
+      outboundWaitQueue.push(execute);
+    }
+  });
+}
+
 function getTodayIstIso() {
   const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
   return nowIst.toISOString().split('T')[0];
@@ -203,7 +264,7 @@ async function resolveStationInfo(code, providedName, providedCity, allHubs) {
     };
   }
 
-  const liveMeta = await fetchStationMetadata(code);
+  const liveMeta = await runWithOutboundSlot(() => fetchStationMetadata(code));
   return {
     code,
     name: (providedName || liveMeta?.name || code).trim(),
@@ -219,18 +280,20 @@ async function enrichStitchedRoutesAll(routes, liveDate, forceRefresh = false) {
       const busLeg = route.legs?.find((l) => l.mode === 'BUS');
       if (!trainLeg || trainLeg.mode !== 'TRAIN') return route;
 
-      const classOptions = await fetchTrainClassFaresAndAvailability({
-        trainNo: trainLeg.identifier,
-        fromCode: trainLeg.fromCode,
-        toCode: trainLeg.toCode,
-        travelDate: liveDate,
-        quota: 'GN',
-        fallbackFare: trainLeg.fareInr,
-        trainName: trainLeg.operatorOrTrainName,
-        trainType: trainLeg.availabilityStatus,
-        checkAllClasses: true,
-        forceRefresh
-      });
+      const classOptions = await runWithOutboundSlot(() =>
+        fetchTrainClassFaresAndAvailability({
+          trainNo: trainLeg.identifier,
+          fromCode: trainLeg.fromCode,
+          toCode: trainLeg.toCode,
+          travelDate: liveDate,
+          quota: 'GN',
+          fallbackFare: trainLeg.fareInr,
+          trainName: trainLeg.operatorOrTrainName,
+          trainType: trainLeg.availabilityStatus,
+          checkAllClasses: true,
+          forceRefresh
+        })
+      );
 
       const pricedClasses = classOptions.filter((c) => c.fareInr > 0);
       const bestClass =
@@ -286,10 +349,10 @@ async function computeLiveMultiModalRoutes(
   const toCode = destinationCode.trim().toUpperCase();
   const liveDate = ensureLiveTravelDate(travelDate);
 
-  const allHubs = await Hub.find({
-    isMajorJunction: true,
-    stationCode: { $nin: [fromCode, toCode] }
-  }).lean();
+  const majorHubs = await getAllMajorHubs();
+  const allHubs = majorHubs.filter(
+    (h) => h.stationCode !== fromCode && h.stationCode !== toCode
+  );
 
   const [originInfo, destInfo] = await Promise.all([
     resolveStationInfo(fromCode, originName, originCity, allHubs),
@@ -324,23 +387,27 @@ async function computeLiveMultiModalRoutes(
     const hubCandidateBatches = await Promise.all(
       candidateHubs.map(async (hub) => {
         const [feederTrainsRes, onwardBusesRes] = await Promise.allSettled([
-          fetchTrainsBetween({
-            originCode: fromCode,
-            originName: originInfo.name,
-            destinationCode: hub.stationCode,
-            destinationName: hub.stationName,
-            travelDate: liveDate,
-            enrichClasses: false,
-            forceRefresh
-          }),
-          fetchBusesBetween({
-            originCity: hub.city,
-            originCode: hub.stationCode,
-            destinationCity: destInfo.city,
-            destinationCode: toCode,
-            travelDate: liveDate,
-            forceRefresh
-          })
+          runWithOutboundSlot(() =>
+            fetchTrainsBetween({
+              originCode: fromCode,
+              originName: originInfo.name,
+              destinationCode: hub.stationCode,
+              destinationName: hub.stationName,
+              travelDate: liveDate,
+              enrichClasses: false,
+              forceRefresh
+            })
+          ),
+          runWithOutboundSlot(() =>
+            fetchBusesBetween({
+              originCity: hub.city,
+              originCode: hub.stationCode,
+              destinationCity: destInfo.city,
+              destinationCode: toCode,
+              travelDate: liveDate,
+              forceRefresh
+            })
+          )
         ]);
 
         const trainLegs =
@@ -388,37 +455,41 @@ async function computeLiveMultiModalRoutes(
   })();
 
   const [directTrainsResult, directBusesResult, stitchedResult] = await Promise.allSettled([
-    fetchTrainsBetween({
-      originCode: fromCode,
-      originName: originInfo.name,
-      destinationCode: toCode,
-      destinationName: destInfo.name,
-      travelDate: liveDate,
-      enrichClasses: true,
-      forceRefresh,
-      onTrainEnriched: (train) => {
-        if (typeof onEvent === 'function') {
-          onEvent('train_enriched', {
-            route: formatDirectRailOption(train, approxRailKm)
-          });
+    runWithOutboundSlot(() =>
+      fetchTrainsBetween({
+        originCode: fromCode,
+        originName: originInfo.name,
+        destinationCode: toCode,
+        destinationName: destInfo.name,
+        travelDate: liveDate,
+        enrichClasses: true,
+        forceRefresh,
+        onTrainEnriched: (train) => {
+          if (typeof onEvent === 'function') {
+            onEvent('train_enriched', {
+              route: formatDirectRailOption(train, approxRailKm)
+            });
+          }
         }
-      }
-    }),
-    fetchBusesBetween({
-      originCity: originInfo.city,
-      originCode: fromCode,
-      destinationCity: destInfo.city,
-      destinationCode: toCode,
-      travelDate: liveDate,
-      forceRefresh,
-      onBusesReady: (buses) => {
-        if (typeof onEvent === 'function') {
-          onEvent('buses_ready', {
-            directBus: buses.map((b) => formatDirectBusOption(b, approxRailKm))
-          });
+      })
+    ),
+    runWithOutboundSlot(() =>
+      fetchBusesBetween({
+        originCity: originInfo.city,
+        originCode: fromCode,
+        destinationCity: destInfo.city,
+        destinationCode: toCode,
+        travelDate: liveDate,
+        forceRefresh,
+        onBusesReady: (buses) => {
+          if (typeof onEvent === 'function') {
+            onEvent('buses_ready', {
+              directBus: buses.map((b) => formatDirectBusOption(b, approxRailKm))
+            });
+          }
         }
-      }
-    }),
+      })
+    ),
     stitchedTask
   ]);
 
@@ -498,14 +569,18 @@ export async function refreshLiveRouteTargets({
   const [updatedTrains, updatedBuses] = await Promise.all([
     Promise.all(
       trains.map((t) =>
-        enrichSingleTrainLive(
-          { ...t, travelDate: liveDate },
-          { travelDate: liveDate, quota, forceRefresh: true }
+        runWithOutboundSlot(() =>
+          enrichSingleTrainLive(
+            { ...t, travelDate: liveDate },
+            { travelDate: liveDate, quota, forceRefresh: true }
+          )
         )
       )
     ),
     Promise.all(
-      buses.map((b) => refreshSingleBusLive(b, { forceRefresh: true }))
+      buses.map((b) =>
+        runWithOutboundSlot(() => refreshSingleBusLive(b, { forceRefresh: true }))
+      )
     )
   ]);
 
@@ -591,9 +666,6 @@ export async function searchFlightAndBusRoutes({
   const originBusHubCity = originAirport.busHubCity || originAirport.city;
   const destBusHubCity = destAirport.busHubCity || destAirport.city;
 
-  // Asymmetric buffers:
-  // 1. Pre-takeoff (BUS_TO_FLIGHT) needs strict check-in + traffic protection (105m+)
-  // 2. Post-landing (FLIGHT_TO_BUS) needs only 60m comfortable buffer (or 45m tight transfer)
   const minOriginBufferMins = Math.max(
     105,
     (Number(originAirport.airportToBusBufferMins) || 90) + 15
@@ -611,51 +683,61 @@ export async function searchFlightAndBusRoutes({
     sameDayOnwardBusRes,
     nextDayOnwardBusRes
   ] = await Promise.allSettled([
-    fetchFlightsBetween({
-      originCode: fromCode,
-      destinationCode: toCode,
-      travelDate: liveDate,
-      forceRefresh
-    }),
+    runWithOutboundSlot(() =>
+      fetchFlightsBetween({
+        originCode: fromCode,
+        destinationCode: toCode,
+        travelDate: liveDate,
+        forceRefresh
+      })
+    ),
     hasFeederCity && prevDate >= todayIst
-      ? fetchBusesBetween({
-          originCity: cleanStartCity,
-          originCode: cleanStartCity.slice(0, 4).toUpperCase(),
-          destinationCity: originBusHubCity,
-          destinationCode: fromCode,
-          travelDate: prevDate,
-          forceRefresh
-        })
+      ? runWithOutboundSlot(() =>
+          fetchBusesBetween({
+            originCity: cleanStartCity,
+            originCode: cleanStartCity.slice(0, 4).toUpperCase(),
+            destinationCity: originBusHubCity,
+            destinationCode: fromCode,
+            travelDate: prevDate,
+            forceRefresh
+          })
+        )
       : Promise.resolve([]),
     hasFeederCity
-      ? fetchBusesBetween({
-          originCity: cleanStartCity,
-          originCode: cleanStartCity.slice(0, 4).toUpperCase(),
-          destinationCity: originBusHubCity,
-          destinationCode: fromCode,
-          travelDate: liveDate,
-          forceRefresh
-        })
+      ? runWithOutboundSlot(() =>
+          fetchBusesBetween({
+            originCity: cleanStartCity,
+            originCode: cleanStartCity.slice(0, 4).toUpperCase(),
+            destinationCity: originBusHubCity,
+            destinationCode: fromCode,
+            travelDate: liveDate,
+            forceRefresh
+          })
+        )
       : Promise.resolve([]),
     hasOnwardCity
-      ? fetchBusesBetween({
-          originCity: destBusHubCity,
-          originCode: toCode,
-          destinationCity: cleanFinalCity,
-          destinationCode: cleanFinalCity.slice(0, 4).toUpperCase(),
-          travelDate: liveDate,
-          forceRefresh
-        })
+      ? runWithOutboundSlot(() =>
+          fetchBusesBetween({
+            originCity: destBusHubCity,
+            originCode: toCode,
+            destinationCity: cleanFinalCity,
+            destinationCode: cleanFinalCity.slice(0, 4).toUpperCase(),
+            travelDate: liveDate,
+            forceRefresh
+          })
+        )
       : Promise.resolve([]),
     hasOnwardCity
-      ? fetchBusesBetween({
-          originCity: destBusHubCity,
-          originCode: toCode,
-          destinationCity: cleanFinalCity,
-          destinationCode: cleanFinalCity.slice(0, 4).toUpperCase(),
-          travelDate: nextDate,
-          forceRefresh
-        })
+      ? runWithOutboundSlot(() =>
+          fetchBusesBetween({
+            originCity: destBusHubCity,
+            originCode: toCode,
+            destinationCity: cleanFinalCity,
+            destinationCode: cleanFinalCity.slice(0, 4).toUpperCase(),
+            travelDate: nextDate,
+            forceRefresh
+          })
+        )
       : Promise.resolve([])
   ]);
 
