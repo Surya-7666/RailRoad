@@ -820,7 +820,7 @@ export async function searchFlightAndBusRoutes({
 
       const flightAbsArrMins = flightArrDayOffset * 1440 + arrMins;
 
-      const compatibleBuses = allOnwardBuses
+      const allCandidateBuses = allOnwardBuses
         .map((bus) => {
           const busDepMins = parseTimeToMinutes(bus.departureTime);
           const busAbsDepMins = bus.dayOffset * 1440 + busDepMins;
@@ -833,10 +833,17 @@ export async function searchFlightAndBusRoutes({
           ({ bus, layoverMinutes }) =>
             (bus.seatsAvailable || 0) > 0 &&
             layoverMinutes >= tightDestBufferMins &&
-            layoverMinutes <= 6 * 60
+            layoverMinutes <= 210
         )
-        .sort((a, b) => a.layoverMinutes - b.layoverMinutes)
-        .slice(0, 3);
+        .sort((a, b) => {
+          const aGoodWindow = a.layoverMinutes <= 105 ? 0 : 1;
+          const bGoodWindow = b.layoverMinutes <= 105 ? 0 : 1;
+          if (aGoodWindow !== bGoodWindow) return aGoodWindow - bGoodWindow;
+          return a.layoverMinutes - b.layoverMinutes;
+        });
+
+      const tightWindowBuses = allCandidateBuses.filter((c) => c.layoverMinutes <= 150);
+      const compatibleBuses = (tightWindowBuses.length > 0 ? tightWindowBuses : allCandidateBuses).slice(0, 3);
 
       for (const { bus, layoverMinutes, isTightTransfer } of compatibleBuses) {
         const totalDurationMinutes =
