@@ -100,6 +100,17 @@ function formatIsoToDdmmyyyy(isoDate) {
   return isoDate;
 }
 
+function formatIsoToRedBusOnward(isoDate) {
+  const parts = String(isoDate || '').split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    const monthName = SHORT_MONTHS[Number(parts[1]) - 1];
+    if (monthName) {
+      return `${parts[2]}-${monthName}-${parts[0]}`;
+    }
+  }
+  return '';
+}
+
 function computeLegTimelineDates(legs, baseTravelDate) {
   let currentDateIso = baseTravelDate;
   let prevArrMins = null;
@@ -157,18 +168,57 @@ function getAvailabilityBadgeStyle(cls) {
   return 'bg-zinc-100 text-[#111827] border-zinc-200';
 }
 
-function getAbhiBusRedirectUrl(leg, legDepartDateIso) {
+function toCitySlug(cityName) {
+  return String(cityName || '')
+    .toLowerCase()
+    .replace(/\b(jn|junction|central|egmore|bus stand|bus terminus|bypass|airport)\b/g, '')
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function getConfirmTktRedirectUrl(leg, legDepartDateIso) {
+  const fromCode = String(leg.fromCode || '').trim().toUpperCase();
+  const toCode = String(leg.toCode || '').trim().toUpperCase();
+  const targetDmy = formatIsoToDdmmyyyy(legDepartDateIso);
+
+  if (fromCode && toCode && targetDmy) {
+    return `https://www.confirmtkt.com/rbooking/trains/from/${encodeURIComponent(fromCode)}/to/${encodeURIComponent(toCode)}/${targetDmy}`;
+  }
+  return 'https://www.confirmtkt.com/';
+}
+
+function getBusRedirectTarget(leg, legDepartDateIso) {
   if (
     leg.bookingUrl &&
-    /^https?:\/\/(www\.)?abhibus\.com\/(bus_search|bus-tickets)\//i.test(leg.bookingUrl)
+    /^https?:\/\/(www\.)?abhibus\.com\/bus_search\/.+\/\d{2}-\d{2}-\d{4}\/O/i.test(leg.bookingUrl)
   ) {
-    if (legDepartDateIso) {
-      const targetDmy = formatIsoToDdmmyyyy(legDepartDateIso);
-      return leg.bookingUrl.replace(/\/\d{2}-\d{2}-\d{4}\/O/i, `/${targetDmy}/O`);
-    }
-    return leg.bookingUrl;
+    const url = legDepartDateIso
+      ? leg.bookingUrl.replace(/\/\d{2}-\d{2}-\d{4}\/O/i, `/${formatIsoToDdmmyyyy(legDepartDateIso)}/O`)
+      : leg.bookingUrl;
+    return { url, provider: 'AbhiBus' };
   }
-  return 'https://www.abhibus.com/';
+
+  const fromSlug = toCitySlug(leg.fromName);
+  const toSlug = toCitySlug(leg.toName);
+  if (fromSlug && toSlug) {
+    const params = new URLSearchParams();
+    const onwardParam = formatIsoToRedBusOnward(legDepartDateIso);
+    if (onwardParam) {
+      params.set('onward', onwardParam);
+    }
+    if (legDepartDateIso && /^\d{4}-\d{2}-\d{2}$/.test(legDepartDateIso)) {
+      params.set('doj', legDepartDateIso);
+    }
+    params.set('ref', 'search');
+
+    return {
+      url: `https://www.redbus.in/bus-tickets/${fromSlug}-to-${toSlug}?${params.toString()}`,
+      provider: 'redBus'
+    };
+  }
+
+  return { url: 'https://www.redbus.in/', provider: 'redBus' };
 }
 
 export default function RouteCard({
@@ -389,7 +439,7 @@ export default function RouteCard({
     }
   }
 
-  function handleBookLeg(leg, idx) {
+  function handleBookLeg(leg, idx, overrideProvider = null) {
     const legDateIso = legDates[idx]?.departDateIso || travelDate;
     const legDateLabel = formatShortCalendarDate(legDateIso);
     const classes = liveClassOverrides[idx] || leg.classOptions || [];
@@ -402,20 +452,29 @@ export default function RouteCard({
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(summary).catch(() => {});
       }
-      setCopiedNotice(`Copied "${summary}" — opening IRCTC NGet`);
+
+      if (overrideProvider === 'IRCTC') {
+        setCopiedNotice(`Copied "${summary}" — opening IRCTC NGet`);
+        setTimeout(() => setCopiedNotice(''), 4000);
+        window.open('https://www.irctc.co.in/nget/train-search', '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      setCopiedNotice(`Copied "${summary}" — opening ConfirmTkt`);
       setTimeout(() => setCopiedNotice(''), 4000);
-      window.open('https://www.irctc.co.in/nget/train-search', '_blank', 'noopener,noreferrer');
+      window.open(getConfirmTktRedirectUrl(leg, legDateIso), '_blank', 'noopener,noreferrer');
       return;
     }
 
     if (leg.mode === 'BUS') {
+      const { url, provider } = getBusRedirectTarget(leg, legDateIso);
       const summary = `${leg.operatorOrTrainName} | ${leg.fromName} -> ${leg.toName} | Date: ${legDateLabel} | Departs: ${leg.departureTime} | Fare: ₹${leg.fareInr}`;
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(summary).catch(() => {});
       }
-      setCopiedNotice(`Copied "${summary}" — opening AbhiBus`);
+      setCopiedNotice(`Copied "${summary}" — opening ${provider}`);
       setTimeout(() => setCopiedNotice(''), 4000);
-      window.open(getAbhiBusRedirectUrl(leg, legDateIso), '_blank', 'noopener,noreferrer');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -841,6 +900,8 @@ export default function RouteCard({
             }
 
             const isTrain = leg.mode === 'TRAIN';
+            const busTarget = !isTrain ? getBusRedirectTarget(leg, dateInfo.departDateIso) : null;
+            const bookingProviderLabel = isTrain ? 'ConfirmTkt' : busTarget.provider;
             const runsOnText = isTrain ? formatRunsOnDays(leg.runsOnDays) : '';
             const classes = liveClassOverrides[idx] || leg.classOptions || [];
             const activeClassCode =
@@ -1204,23 +1265,35 @@ export default function RouteCard({
                   )}
 
                   {/* 4. Bottom Primary Booking Action */}
-                  <button
-                    type="button"
-                    onClick={() => handleBookLeg(leg, idx)}
-                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer ${
-                      isTrain ? 'bg-[#111827]' : 'bg-[#F97316]'
-                    }`}
-                  >
-                    <span>
-                      {isStitched
-                        ? `${idx === 0 ? '1.' : '2.'} Book on ${isTrain ? 'IRCTC' : 'AbhiBus'}`
-                        : `Book on ${isTrain ? 'IRCTC' : 'AbhiBus'}`}
-                    </span>
-                    <ArrowSquareOut
-                      weight="bold"
-                      className={`w-4 h-4 ${isTrain ? 'text-[#F97316]' : 'text-white'}`}
-                    />
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleBookLeg(leg, idx)}
+                      className={`w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer ${
+                        isTrain ? 'bg-[#111827]' : 'bg-[#F97316]'
+                      }`}
+                    >
+                      <span>
+                        {isStitched
+                          ? `${idx === 0 ? '1.' : '2.'} Book on ${bookingProviderLabel}`
+                          : `Book on ${bookingProviderLabel}`}
+                      </span>
+                      <ArrowSquareOut
+                        weight="bold"
+                        className={`w-4 h-4 ${isTrain ? 'text-[#F97316]' : 'text-white'}`}
+                      />
+                    </button>
+
+                    {isTrain && (
+                      <button
+                        type="button"
+                        onClick={() => handleBookLeg(leg, idx, 'IRCTC')}
+                        className="w-full py-1 text-center text-[11px] font-semibold text-zinc-500 hover:text-[#111827] cursor-pointer"
+                      >
+                        Prefer official login? Open IRCTC NGet ↗
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* ---------- DESKTOP LEG LAYOUT (>= 640px) ---------- */}
@@ -1363,25 +1436,37 @@ export default function RouteCard({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleBookLeg(leg, idx)}
-                        className={`w-auto px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer ${
-                          isTrain
-                            ? 'bg-[#111827] hover:bg-black'
-                            : 'bg-[#F97316] hover:bg-[#EA580C]'
-                        }`}
-                      >
-                        <span>
-                          {isStitched
-                            ? `${idx === 0 ? '1.' : '2.'} Book on ${isTrain ? 'IRCTC' : 'AbhiBus'}`
-                            : `Book on ${isTrain ? 'IRCTC' : 'AbhiBus'}`}
-                        </span>
-                        <ArrowSquareOut
-                          weight="bold"
-                          className={`w-4 h-4 ${isTrain ? 'text-[#F97316]' : 'text-white'}`}
-                        />
-                      </button>
+                      <div className="flex flex-col items-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleBookLeg(leg, idx)}
+                          className={`w-auto px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer ${
+                            isTrain
+                              ? 'bg-[#111827] hover:bg-black'
+                              : 'bg-[#F97316] hover:bg-[#EA580C]'
+                          }`}
+                        >
+                          <span>
+                            {isStitched
+                              ? `${idx === 0 ? '1.' : '2.'} Book on ${bookingProviderLabel}`
+                              : `Book on ${bookingProviderLabel}`}
+                          </span>
+                          <ArrowSquareOut
+                            weight="bold"
+                            className={`w-4 h-4 ${isTrain ? 'text-[#F97316]' : 'text-white'}`}
+                          />
+                        </button>
+
+                        {isTrain && (
+                          <button
+                            type="button"
+                            onClick={() => handleBookLeg(leg, idx, 'IRCTC')}
+                            className="text-[11px] font-semibold text-zinc-500 hover:text-[#111827] transition cursor-pointer"
+                          >
+                            or open IRCTC NGet ↗
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
