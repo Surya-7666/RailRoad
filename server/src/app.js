@@ -33,10 +33,20 @@ app.use(
 // Body parsing
 app.use(express.json({ limit: '1mb' }));
 
-// Rate limiting for API endpoints
-const apiLimiter = rateLimit({
+// Health check placed before rate limiters so Better Stack keep-alive pings always succeed
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    service: 'RailRoad Multi-Modal Travel Rescue API',
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString()
+  });
+});
+
+// General read/search limiter (supports 100+ concurrent users on shared Wi-Fi/NAT IPs)
+const standardApiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 120,
+  max: 360,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -45,15 +55,59 @@ const apiLimiter = rateLimit({
   }
 });
 
-app.use('/api', apiLimiter);
+// Stricter limiter only for cache-bypassing live refresh requests
+const heavyLiveRefreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 35,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => {
+    const isRefreshEndpoint = req.path === '/routes/refresh-live';
+    const isForceQuery = String(req.query?.forceRefresh || '').toLowerCase() === 'true';
+    const isForceBody = Boolean(req.body?.forceRefresh);
+    return !(isRefreshEndpoint || isForceQuery || isForceBody);
+  },
+  message: {
+    success: false,
+    message: 'Live refresh limit reached. Cached results remain available—please wait a moment before forcing a live sync.'
+  }
+});
 
-// Health check (for Render & UptimeRobot keep-alive pings)
-app.get('/api/health', (_req, res) => {
-  res.status(200).json({
-    success: true,
-    service: 'RailRoad Multi-Modal Travel Rescue API',
-    timestamp: new Date().toISOString()
-  });
+app.use('/api', standardApiLimiter);
+app.use('/api', heavyLiveRefreshLimiter);
+
+// Guard active SSE streams to protect container memory under high concurrency
+let activeSseStreams = 0;
+const MAX_CONCURRENT_SSE_STREAMS = 100;
+
+app.use('/api/routes/stream', (req, res, next) => {
+  if (activeSseStreams >= MAX_CONCURRENT_SSE_STREAMS) {
+    return res.status(503).json({
+      success: false,
+      message: 'Live stream busy—please retry in a few seconds.'
+    });
+  }
+
+  activeSseStreams += 1;
+  let decremented = false;
+  const cleanup = () => {
+    if (!decremented) {
+      decremented = true;
+      activeSseStreams = Math.max(0, activeSseStreams - 1);
+    }
+  };
+
+  req.on('close', cleanup);
+  res.on('finish', cleanup);
+  return next();
+});
+
+// Cache static station, airport, and hub directory lookups in browser/CDN edge
+app.use(['/api/routes/stations', '/api/routes/airports', '/api/routes/hubs'], (req, res, next) => {
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  }
+  return next();
 });
 
 // Multi-modal routing & hub discovery routes
