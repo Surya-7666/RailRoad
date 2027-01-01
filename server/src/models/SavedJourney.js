@@ -4,7 +4,7 @@ const legSchema = new mongoose.Schema(
   {
     mode: {
       type: String,
-      enum: ['TRAIN', 'BUS', 'TRANSFER'],
+      enum: ['TRAIN', 'BUS', 'FLIGHT', 'TRANSFER'],
       required: true
     },
     operatorOrTrainName: {
@@ -52,6 +52,10 @@ const legSchema = new mongoose.Schema(
     fareInr: {
       type: Number,
       default: 0
+    },
+    availabilityStatus: {
+      type: String,
+      default: ''
     }
   },
   { _id: false }
@@ -66,7 +70,13 @@ const savedJourneySchema = new mongoose.Schema(
     },
     tier: {
       type: String,
-      enum: ['DIRECT_RAIL', 'DIRECT_BUS', 'STITCHED_RESCUE'],
+      enum: [
+        'DIRECT_RAIL',
+        'DIRECT_BUS',
+        'STITCHED_RESCUE',
+        'FLIGHT_BUS_RESCUE',
+        'DIRECT_FLIGHT'
+      ],
       required: true
     },
     originCode: {
@@ -103,6 +113,15 @@ const savedJourneySchema = new mongoose.Schema(
     totalFareInr: {
       type: Number,
       required: true
+    },
+    topsisScore: {
+      type: Number
+    },
+    transferHub: {
+      stationCode: { type: String, trim: true },
+      stationName: { type: String, trim: true },
+      busStandName: { type: String, trim: true },
+      layoverMinutes: { type: Number }
     },
     rescueBadge: {
       type: String,
