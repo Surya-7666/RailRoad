@@ -3,6 +3,7 @@ import { cacheGetJson, cacheSetJson } from '../../config/redis.js';
 /**
  * Live Intercity Bus Search Provider — 90s Real-Time Seat/Fare Cache & Live Seat Layout Refresh
  * - Caches live bus lists in Redis (90s TTL) with forceRefresh support and AbhiBus city IDs (30d TTL)
+ * - Queries canonical spelling aliases (e.g., Thirunelveli + Tirunelveli) & afternoon slices
  * - Resolves exact /bus_search/{From}/{fromId}/{To}/{toId}/{DD-MM-YYYY}/O deep links
  * - Supports single-bus real-time seat count & fare refresh via get_seat_layout MCP tool
  */
@@ -385,7 +386,7 @@ function parseAbhiBusFactsText(
 
     const coachInfo = parseOperatorAndBusCategory(parts[0]);
     const timeMatch = parts[1].match(
-      /(\d{1,2}:\d{2}\s*(?:AM|PM))\s+to\s+(\d{1,2}:\d{2}\s*(?:AM|PM))\s*(?:\(([^)]+)\))?/i
+      /(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\s*(?:to|-|→)\s*(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\s*(?:\(([^)]+)\))?/i
     );
     if (!timeMatch) continue;
 
@@ -452,7 +453,7 @@ function parseAbhiBusFactsText(
       hasSleeper: coachInfo.hasSleeper,
       hasSeater: coachInfo.hasSeater,
       rating,
-      singleBerths,
+      singleBerth: singleBerths,
       identifier: rawBusRef || fallbackId,
       hasRealBusRef: Boolean(rawBusRef),
       bookingUrl: foundDeepLink ? foundDeepLink.url : null,
@@ -627,28 +628,61 @@ export async function fetchBusesBetween({
   const schemaProps = await getAbhiBusSearchSchemaProps();
   const propKeys = Object.keys(schemaProps);
 
-  const slices = [{ tag: 'DEFAULT', args: { source, destination, jdate } }];
+  const srcVariants = getCitySpellingVariants(source);
+  const dstVariants = getCitySpellingVariants(destination);
+  const primarySrc = srcVariants[0] || source;
+  const primaryDst = dstVariants[0] || destination;
+
+  const slices = [{ tag: 'DEFAULT', args: { source: primarySrc, destination: primaryDst, jdate } }];
+
+  // Query spelling aliases (e.g. Tirunelveli vs Thirunelveli) so afternoon buses aren't missed
+  if (primarySrc.toLowerCase() !== source.toLowerCase() || primaryDst.toLowerCase() !== destination.toLowerCase()) {
+    slices.push({ tag: 'ALT_SPELLING', args: { source, destination, jdate } });
+  }
+  if (dstVariants.length > 1) {
+    for (const altDst of dstVariants.slice(1)) {
+      if (altDst.toLowerCase() !== destination.toLowerCase()) {
+        slices.push({ tag: `ALT_${altDst.toUpperCase()}`, args: { source: primarySrc, destination: altDst, jdate } });
+      }
+    }
+  }
 
   if (propKeys.includes('ac') && propKeys.includes('sleeper')) {
     slices.push(
-      { tag: 'AC_SL', args: { source, destination, jdate, ac: true, sleeper: true } },
-      { tag: 'AC_ST', args: { source, destination, jdate, ac: true, sleeper: false } },
-      { tag: 'NAC_SL', args: { source, destination, jdate, ac: false, sleeper: true } },
-      { tag: 'NAC_ST', args: { source, destination, jdate, ac: false, sleeper: false } }
+      { tag: 'AC_SL', args: { source: primarySrc, destination: primaryDst, jdate, ac: true, sleeper: true } },
+      { tag: 'AC_ST', args: { source: primarySrc, destination: primaryDst, jdate, ac: true, sleeper: false } },
+      { tag: 'NAC_SL', args: { source: primarySrc, destination: primaryDst, jdate, ac: false, sleeper: true } },
+      { tag: 'NAC_ST', args: { source: primarySrc, destination: primaryDst, jdate, ac: false, sleeper: false } }
     );
   } else if (propKeys.includes('ac')) {
     slices.push(
-      { tag: 'AC', args: { source, destination, jdate, ac: true } },
-      { tag: 'NON_AC', args: { source, destination, jdate, ac: false } }
+      { tag: 'AC', args: { source: primarySrc, destination: primaryDst, jdate, ac: true } },
+      { tag: 'NON_AC', args: { source: primarySrc, destination: primaryDst, jdate, ac: false } }
+    );
+  }
+
+  // Query time-of-day / departure-window filters if exposed by MCP schema
+  const timeSlotKey = propKeys.find((k) => /(time|slot|period|departure|boarding)/i.test(k));
+  if (timeSlotKey) {
+    const slotSchema = schemaProps[timeSlotKey] || {};
+    const enumVals = Array.isArray(slotSchema.enum) ? slotSchema.enum : [];
+    const afternoonVal =
+      enumVals.find((v) => /afternoon|day|12|evening/i.test(String(v))) || 'AFTERNOON';
+    const morningVal =
+      enumVals.find((v) => /morning|before/i.test(String(v))) || 'MORNING';
+
+    slices.push(
+      { tag: 'SLOT_AFT', args: { source: primarySrc, destination: primaryDst, jdate, [timeSlotKey]: afternoonVal } },
+      { tag: 'SLOT_MORN', args: { source: primarySrc, destination: primaryDst, jdate, [timeSlotKey]: morningVal } }
     );
   }
 
   const sortKey = propKeys.find((k) => /sort/i.test(k));
   if (sortKey) {
     slices.push(
-      { tag: 'SORT_DEP', args: { source, destination, jdate, [sortKey]: 'departure' } },
-      { tag: 'SORT_PRICE', args: { source, destination, jdate, [sortKey]: 'price' } },
-      { tag: 'SORT_RATING', args: { source, destination, jdate, [sortKey]: 'rating' } }
+      { tag: 'SORT_DEP', args: { source: primarySrc, destination: primaryDst, jdate, [sortKey]: 'departure' } },
+      { tag: 'SORT_PRICE', args: { source: primarySrc, destination: primaryDst, jdate, [sortKey]: 'price' } },
+      { tag: 'SORT_RATING', args: { source: primarySrc, destination: primaryDst, jdate, [sortKey]: 'rating' } }
     );
   }
 
@@ -688,8 +722,8 @@ export async function fetchBusesBetween({
   }
 
   const resolvedDeepLink = await resolveAbhiBusRouteDeepLink({
-    source,
-    destination,
+    source: primarySrc,
+    destination: primaryDst,
     jdate,
     sampleBusRef: sampleRealBusRef
   });
@@ -713,7 +747,7 @@ export async function fetchBusesBetween({
   }
 
   console.log(
-    `🚌 AbhiBus ${source}->${destination} (${jdate}): ${allBuses.length} unique live buses (90s live TTL) | Booking URL: ${resolvedDeepLink}`
+    `🚌 AbhiBus ${primarySrc}->${primaryDst} (${jdate}): ${allBuses.length} unique live buses (90s live TTL) | Booking URL: ${resolvedDeepLink}`
   );
 
   return allBuses;
