@@ -13,6 +13,19 @@ import {
 } from '@phosphor-icons/react';
 import { fetchPnrStatus } from '../services/api';
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatSafeDisplayDate(isoDate, fallbackText = '') {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!match) return fallbackText || isoDate || '';
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${WEEKDAYS[utcDay]}, ${String(d).padStart(2, '0')} ${MONTHS[m - 1]}`;
+}
+
 function getPassengerBadgeStyle(passenger) {
   if (passenger.isConfirmed) {
     return 'bg-[#ECFDF5] text-[#059669] border-emerald-200';
@@ -59,6 +72,10 @@ export default function PnrRescueRadar({ onRescuePnr }) {
       preferredTab: 'STITCHED_RESCUE'
     });
   }
+
+  const shownDate = pnrResult
+    ? formatSafeDisplayDate(pnrResult.travelDate, pnrResult.displayDate)
+    : '';
 
   return (
     <div className="bg-white/95 backdrop-blur-xs rounded-2xl sm:rounded-3xl border border-zinc-200 shadow-sm p-3.5 sm:p-5 space-y-3">
@@ -177,7 +194,7 @@ export default function PnrRescueRadar({ onRescuePnr }) {
                   {pnrResult.to?.name} ({pnrResult.to?.code})
                 </strong>
                 <span className="text-zinc-300">|</span>
-                <span className="font-bold text-[#EA580C]">{pnrResult.displayDate}</span>
+                <span className="font-bold text-[#EA580C]">{shownDate}</span>
               </div>
             </div>
 

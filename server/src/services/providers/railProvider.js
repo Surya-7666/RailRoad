@@ -132,20 +132,49 @@ function parseAnyDateToIso(rawDateStr) {
   const s = String(rawDateStr || '').trim();
   if (!s) return getTodayIstIso();
 
+  // 1. YYYY-MM-DD (also handles YYYY-MM-DDTHH:mm:ss without timezone day-shift)
   const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (isoMatch) {
     return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
   }
 
+  // 2. DD-MM-YYYY or DD/MM/YYYY
   const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
   if (dmyMatch) {
     return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
   }
 
-  const parsedMs = Date.parse(s);
-  if (!Number.isNaN(parsedMs)) {
-    const istDate = new Date(parsedMs + 5.5 * 60 * 60 * 1000);
-    return istDate.toISOString().split('T')[0];
+  const monthMap = {
+    jan: '01',
+    feb: '02',
+    mar: '03',
+    apr: '04',
+    may: '05',
+    jun: '06',
+    jul: '07',
+    aug: '08',
+    sep: '09',
+    oct: '10',
+    nov: '11',
+    dec: '12'
+  };
+
+  // 3. DD-MMM-YYYY or DD MMM YYYY (e.g., "02-Jan-2027" or "02 Jan, 2027")
+  const dMonYMatch = s.match(/(\d{1,2})[\s-]+([A-Za-z]{3})[a-z]*[\s,-]+(\d{4})/);
+  if (dMonYMatch) {
+    const mm = monthMap[dMonYMatch[2].toLowerCase()];
+    if (mm) {
+      return `${dMonYMatch[3]}-${mm}-${dMonYMatch[1].padStart(2, '0')}`;
+    }
+  }
+
+  // 4. MMM DD, YYYY (e.g., "Jan 02, 2027")
+  const monDYMatch = s.match(/([A-Za-z]{3})[a-z]*[\s-]+(\d{1,2})[\s,-]+(\d{4})/);
+  if (monDYMatch) {
+    const mm = monthMap[monDYMatch[1].toLowerCase()];
+    if (mm) {
+      return `${monDYMatch[3]}-${mm}-${monDYMatch[2].padStart(2, '0')}`;
+    }
   }
 
   return getTodayIstIso();
@@ -459,9 +488,12 @@ export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
   const toCity = String(toMeta?.city || cleanCityFromStationName(toName, toCode)).trim();
 
   const rawJourneyDate =
-    data.doj ||
+    data.dateOfJourney ||
+    data.boardingDate ||
     data.journeyDate ||
-    (typeof rawFrom === 'object' ? rawFrom.time || rawFrom.date : '') ||
+    (typeof rawFrom === 'object' ? rawFrom.date || rawFrom.departureDate : '') ||
+    data.doj ||
+    (typeof rawFrom === 'object' ? rawFrom.time : '') ||
     '';
   const travelDate = parseAnyDateToIso(rawJourneyDate);
 
