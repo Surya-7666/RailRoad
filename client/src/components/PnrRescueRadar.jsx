@@ -255,27 +255,23 @@ function PnrTicketCard({
         )}
       </div>
 
-      {/* Rescue Trigger Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-200/80">
-        <p className="text-xs font-semibold text-[#111827]">{pnrData.rescueReason}</p>
+      {/* Rescue Trigger Bar — shown only when Waitlisted or RAC */}
+      {pnrData.needsRescue && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-200/80">
+          <p className="text-xs font-semibold text-[#111827]">{pnrData.rescueReason}</p>
 
-        <button
-          type="button"
-          onClick={() => onRescue(pnrData)}
-          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer ${
-            pnrData.needsRescue
-              ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs'
-              : 'bg-[#111827] hover:bg-black text-white'
-          }`}
-        >
-          <Sparkle weight="fill" className="w-4 h-4" />
-          <span>
-            {pnrData.needsRescue
-              ? `Launch Backup Rail + Bus Plan (${pnrData.from?.code} → ${pnrData.to?.code})`
-              : `Compare Routes (${pnrData.from?.code} → ${pnrData.to?.code})`}
-          </span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => onRescue(pnrData)}
+            className="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs"
+          >
+            <Sparkle weight="fill" className="w-4 h-4" />
+            <span>
+              Launch Backup Rail + Bus Plan ({pnrData.from?.code} → {pnrData.to?.code})
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
