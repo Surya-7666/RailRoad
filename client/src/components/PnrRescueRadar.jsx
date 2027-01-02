@@ -12,9 +12,11 @@ import {
   X,
   Trash,
   BookmarkSimple,
-  CalendarBlank
+  CalendarBlank,
+  NavigationArrow,
+  MapPin
 } from '@phosphor-icons/react';
-import { fetchPnrStatus } from '../services/api';
+import { fetchPnrStatus, fetchTrainLiveAndCoachPosition } from '../services/api';
 
 const SAVED_PASSES_KEY = 'railroad_active_pnr_passes_v1';
 const PASS_SYNC_EVENT = 'railroad:pnr-passes-updated';
@@ -102,9 +104,13 @@ function PnrTicketCard({
   pnrData,
   isSavedPass = false,
   refreshing = false,
+  liveCoachInfo = null,
+  loadingLiveCoach = false,
+  liveCoachError = '',
   onRefresh,
   onRemove,
-  onRescue
+  onRescue,
+  onTrackLiveCoach
 }) {
   const shownDate = formatSafeDisplayDate(pnrData.travelDate, pnrData.displayDate);
 
@@ -113,6 +119,10 @@ function PnrTicketCard({
     Array.isArray(pnrData.passengers) &&
     pnrData.passengers.some((p) => p.isConfirmed) &&
     !pnrData.passengers.some((p) => Boolean(formatPassengerSeatLabel(p)));
+
+  const uniqueCoaches = [
+    ...new Set((pnrData.passengers || []).map((p) => p.coach).filter(Boolean))
+  ];
 
   return (
     <div
@@ -215,20 +225,110 @@ function PnrTicketCard({
           </strong>
         </div>
 
-        {/* Date + Mobile Saved Pass Tag */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FFF7ED] text-[#EA580C] border border-[#FED7AA]">
-            <CalendarBlank weight="bold" className="w-3 h-3" />
-            {shownDate}
-          </span>
-          {isSavedPass && (
-            <span className="inline-flex sm:hidden items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <BookmarkSimple weight="fill" className="w-2.5 h-2.5" />
-              Auto-clears after trip
+        {/* Date + Mobile Saved Pass Tag + Live Delay & Coach Position Trigger */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FFF7ED] text-[#EA580C] border border-[#FED7AA]">
+              <CalendarBlank weight="bold" className="w-3 h-3" />
+              {shownDate}
             </span>
-          )}
+            {isSavedPass && (
+              <span className="inline-flex sm:hidden items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <BookmarkSimple weight="fill" className="w-2.5 h-2.5" />
+                Auto-clears
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={loadingLiveCoach}
+            onClick={() => onTrackLiveCoach(pnrData, uniqueCoaches, Boolean(liveCoachInfo))}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 border border-zinc-200 hover:border-[#F97316] text-[11px] font-bold text-[#111827] transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            <NavigationArrow
+              weight="fill"
+              className={`w-3 h-3 text-[#F97316] ${loadingLiveCoach ? 'animate-pulse' : ''}`}
+            />
+            <span>
+              {loadingLiveCoach
+                ? 'Checking Live...'
+                : liveCoachInfo
+                  ? 'Refresh Live & Coach Pos'
+                  : 'Live Delay & Coach Pos'}
+            </span>
+          </button>
         </div>
       </div>
+
+      {/* Live Running Delay & Coach Position Strip */}
+      {liveCoachError && (
+        <div className="p-2 rounded-xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700">
+          {liveCoachError}
+        </div>
+      )}
+
+      {liveCoachInfo && (
+        <div className="rounded-xl bg-white border border-zinc-200 p-2.5 sm:p-3 space-y-2">
+          {/* Live GPS Delay Row */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#111827]">
+              <MapPin weight="fill" className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <span>
+                {liveCoachInfo.liveStatus?.available
+                  ? liveCoachInfo.liveStatus.currentStation || 'Live Running Status'
+                  : 'Live GPS Status'}
+              </span>
+            </div>
+
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                !liveCoachInfo.liveStatus?.available
+                  ? 'bg-zinc-100 text-zinc-600 border-zinc-200'
+                  : liveCoachInfo.liveStatus.isDelayed
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+              style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+            >
+              {liveCoachInfo.liveStatus?.delayStr || 'Status Unavailable'}
+            </span>
+          </div>
+
+          {liveCoachInfo.liveStatus?.available &&
+            liveCoachInfo.liveStatus.boardingExpectedTime && (
+              <p className="text-[11px] text-zinc-600">
+                Expected at <strong className="text-[#111827]">{pnrData.from?.code}</strong>:{' '}
+                <strong
+                  className="text-[#111827]"
+                  style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+                >
+                  {liveCoachInfo.liveStatus.boardingExpectedTime}
+                </strong>
+              </p>
+            )}
+
+          {/* Coach Position Badges */}
+          {Array.isArray(liveCoachInfo.coachPositions) &&
+            liveCoachInfo.coachPositions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-dashed border-zinc-200">
+                {liveCoachInfo.coachPositions.map((cp) => (
+                  <span
+                    key={cp.coach}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                      cp.position
+                        ? 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]'
+                        : 'bg-zinc-50 text-zinc-600 border-zinc-200'
+                    }`}
+                    style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+                  >
+                    {cp.label}
+                  </span>
+                ))}
+              </div>
+            )}
+        </div>
+      )}
 
       {/* Passenger Status + Coach/Seat Pills: Full-width aligned rows on mobile, inline pills on desktop */}
       <div className="space-y-1.5">
@@ -304,6 +404,9 @@ export default function PnrRescueRadar({ onRescuePnr }) {
   const [error, setError] = useState('');
   const [activePnrResult, setActivePnrResult] = useState(null);
   const [savedPasses, setSavedPasses] = useState(() => readActivePassesFromStorage());
+  const [liveCoachByPnr, setLiveCoachByPnr] = useState({});
+  const [loadingLivePnr, setLoadingLivePnr] = useState('');
+  const [liveCoachErrorByPnr, setLiveCoachErrorByPnr] = useState({});
 
   const syncSavedPasses = useCallback(() => {
     setSavedPasses(readActivePassesFromStorage());
@@ -340,6 +443,34 @@ export default function PnrRescueRadar({ onRescuePnr }) {
     setActivePnrResult((prev) => (prev?.pnr === pnrToRemove ? null : prev));
   }, []);
 
+  const handleTrackLiveCoach = useCallback(
+    async (pnrData, coaches = [], forceRefresh = false) => {
+      if (!pnrData?.pnr || !pnrData?.trainNo) return;
+      const pnrKey = pnrData.pnr;
+      setLoadingLivePnr(pnrKey);
+      setLiveCoachErrorByPnr((prev) => ({ ...prev, [pnrKey]: '' }));
+
+      try {
+        const result = await fetchTrainLiveAndCoachPosition({
+          trainNo: pnrData.trainNo,
+          boardingStation: pnrData.from?.code || '',
+          travelDate: pnrData.travelDate || '',
+          coaches,
+          forceRefresh
+        });
+        setLiveCoachByPnr((prev) => ({ ...prev, [pnrKey]: result }));
+      } catch (err) {
+        setLiveCoachErrorByPnr((prev) => ({
+          ...prev,
+          [pnrKey]: err.message || 'Could not load live train & coach position.'
+        }));
+      } finally {
+        setLoadingLivePnr('');
+      }
+    },
+    []
+  );
+
   async function handleCheckPnr(e, forceRefresh = false, overrideDigits = '') {
     if (e) e.preventDefault();
     const digits = (overrideDigits || pnrInput).replace(/\D/g, '');
@@ -359,6 +490,12 @@ export default function PnrRescueRadar({ onRescuePnr }) {
       const data = await fetchPnrStatus(digits, { forceRefresh });
       setActivePnrResult(data);
       upsertSavedPass(data);
+      if (liveCoachByPnr[digits]) {
+        const coaches = [
+          ...new Set((data.passengers || []).map((p) => p.coach).filter(Boolean))
+        ];
+        handleTrackLiveCoach(data, coaches, forceRefresh);
+      }
     } catch (err) {
       setError(err.message || 'Could not fetch PNR status.');
       if (!overrideDigits) {
@@ -480,9 +617,13 @@ export default function PnrRescueRadar({ onRescuePnr }) {
               pnrData={pass}
               isSavedPass={savedPasses.some((s) => s.pnr === pass.pnr)}
               refreshing={refreshingPnr === pass.pnr || (loading && activePnrResult?.pnr === pass.pnr)}
+              liveCoachInfo={liveCoachByPnr[pass.pnr] || null}
+              loadingLiveCoach={loadingLivePnr === pass.pnr}
+              liveCoachError={liveCoachErrorByPnr[pass.pnr] || ''}
               onRefresh={(pnrDigits) => handleCheckPnr(null, true, pnrDigits)}
               onRemove={handleRemovePass}
               onRescue={handleTriggerRescue}
+              onTrackLiveCoach={handleTrackLiveCoach}
             />
           ))}
         </div>

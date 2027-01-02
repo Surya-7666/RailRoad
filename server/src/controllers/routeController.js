@@ -6,7 +6,8 @@ import {
   searchAllIndianStations,
   fetchTrainClassFaresAndAvailability,
   fetchTrainFullSchedule,
-  fetchPnrStatus
+  fetchPnrStatus,
+  fetchTrainLiveAndCoachPosition
 } from '../services/providers/railProvider.js';
 import {
   searchMultiModalRoutes,
@@ -417,6 +418,41 @@ export async function getPnrStatusHandler(req, res, next) {
     return res.status(200).json({
       success: true,
       ...pnrData
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function getTrainLiveCoachHandler(req, res, next) {
+  try {
+    const trainNo = String(req.query.trainNo || '').trim();
+    const boardingStation = String(req.query.boardingStation || '').trim().toUpperCase();
+    const travelDate = String(req.query.date || '').trim();
+    const coaches = String(req.query.coaches || '')
+      .split(',')
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean);
+    const forceRefresh = String(req.query.forceRefresh || '').toLowerCase() === 'true';
+
+    if (!trainNo) {
+      return res.status(400).json({
+        success: false,
+        message: 'trainNo is required'
+      });
+    }
+
+    const liveCoachData = await fetchTrainLiveAndCoachPosition({
+      trainNo,
+      boardingStation,
+      travelDate,
+      coaches,
+      forceRefresh
+    });
+
+    return res.status(200).json({
+      success: true,
+      ...liveCoachData
     });
   } catch (error) {
     return next(error);

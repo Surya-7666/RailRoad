@@ -8,11 +8,13 @@ import {
 /**
  * Live Indian Railways Provider — A-to-Z Full Class Enrichment, PNR Radar & Real-Time Streaming
  * - Caches station lookups (24h), fares (24h), train master (12h), schedules (7d),
- *   cancelled trains (30m), PNR status (5m), and live PRS class seat availability (90s) in Redis
+ *   cancelled trains (30m), PNR status (5m), live running/coach position (60s),
+ *   and live PRS class seat availability (90s) in Redis
  */
 
 const CLASS_CACHE_TTL_SEC = 90;
 const PNR_CACHE_TTL_SEC = 5 * 60;
+const LIVE_TRACK_CACHE_TTL_SEC = 60;
 const STATION_CACHE_TTL_SEC = 24 * 60 * 60;
 const TRAIN_MASTER_TTL_SEC = 12 * 60 * 60;
 const SCHEDULE_CACHE_TTL_SEC = 7 * 24 * 60 * 60;
@@ -681,6 +683,169 @@ export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
 
   await cacheSetJson(redisKey, normalizedPnr, PNR_CACHE_TTL_SEC);
   return { ...normalizedPnr, cacheStatus: 'LIVE_FETCH' };
+}
+
+export async function fetchTrainLiveAndCoachPosition({
+  trainNo,
+  boardingStation = '',
+  travelDate = '',
+  coaches = [],
+  forceRefresh = false
+}) {
+  const num = String(trainNo || '').trim();
+  if (!num) {
+    throw new Error('Train number is required for live tracking.');
+  }
+  if (!env.IRCTC_API_KEY) {
+    throw new Error('IRCTC_API_KEY is missing in server/.env');
+  }
+
+  const from = String(boardingStation || '').trim().toUpperCase();
+  const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(String(travelDate || '').trim())
+    ? String(travelDate).trim()
+    : getTodayIstIso();
+  const targetCoaches = [
+    ...new Set(
+      (Array.isArray(coaches) ? coaches : [coaches])
+        .map((c) => cleanPrsField(c).toUpperCase())
+        .filter(Boolean)
+    )
+  ];
+
+  const redisKey = `railroad:irctc:live_coach:${num}:${from || 'ALL'}:${dateIso}`;
+  let cachedPayload = !forceRefresh ? await cacheGetJson(redisKey) : null;
+
+  if (!cachedPayload) {
+    const liveUrl = new URL(`https://api.irctc.dev/api/v1/live/${encodeURIComponent(num)}`);
+    liveUrl.searchParams.set('date', dateIso);
+
+    const chartUrl = from
+      ? new URL(`https://api.irctc.dev/api/v1/trains/${encodeURIComponent(num)}/chart-vacant`)
+      : null;
+    if (chartUrl) {
+      chartUrl.searchParams.set('boardingStation', from);
+      chartUrl.searchParams.set('date', dateIso);
+      chartUrl.searchParams.set('class', 'ALL');
+    }
+
+    const [liveRes, chartRes] = await Promise.allSettled([
+      fetchIrctcJson(liveUrl.toString(), 0),
+      chartUrl ? fetchIrctcJson(chartUrl.toString(), 0) : Promise.resolve(null)
+    ]);
+
+    const liveData =
+      liveRes.status === 'fulfilled' ? liveRes.value?.data || liveRes.value : null;
+    const chartData =
+      chartRes.status === 'fulfilled' ? chartRes.value?.data || chartRes.value : null;
+
+    let liveStatus = null;
+    if (liveData) {
+      const stops = Array.isArray(liveData.stops) ? liveData.stops : [];
+      const currentStop =
+        stops.find((s) => String(s.status || '').toLowerCase() === 'current') ||
+        [...stops].reverse().find((s) => String(s.status || '').toLowerCase() === 'passed') ||
+        null;
+      const boardingStop = from
+        ? stops.find(
+            (s) => String(s.stationCode || s.code || '').trim().toUpperCase() === from
+          ) || null
+        : null;
+
+      const delayMinRaw = Number(
+        liveData.currentDelayMin ?? liveData.delayMin ?? currentStop?.delayMin ?? 0
+      );
+      const delayMin = Number.isFinite(delayMinRaw) ? Math.max(0, Math.round(delayMinRaw)) : 0;
+      const delayStr = String(
+        liveData.currentDelayStr ||
+          (delayMin > 0 ? `+${delayMin} min` : 'On Time')
+      ).trim();
+
+      const currentStation = String(
+        liveData.currentLocation ||
+          liveData.currentStation ||
+          currentStop?.stationName ||
+          ''
+      ).trim();
+      const locationStatus = String(liveData.locationStatus || '').trim();
+
+      if (currentStation || stops.length > 0) {
+        liveStatus = {
+          available: true,
+          locationStatus,
+          currentStation,
+          delayMin,
+          delayStr,
+          isDelayed: delayMin >= 10,
+          boardingExpectedTime: String(
+            boardingStop?.departs || boardingStop?.arrives || ''
+          ).trim(),
+          boardingDelayMin: Number.isFinite(Number(boardingStop?.delayMin))
+            ? Number(boardingStop.delayMin)
+            : delayMin,
+          lastUpdated: String(liveData.lastUpdated || '').trim()
+        };
+      }
+    }
+
+    const rawCoaches = Array.isArray(chartData?.coaches)
+      ? chartData.coaches
+      : Array.isArray(chartData?.coachPositions)
+        ? chartData.coachPositions
+        : Array.isArray(chartData?.vacantByCoach)
+          ? chartData.vacantByCoach
+          : Array.isArray(chartData)
+            ? chartData
+            : [];
+
+    const rakeComposition = rawCoaches
+      .map((item, idx) => {
+        const coachCode = cleanPrsField(item.coach || item.coachName || item.code).toUpperCase();
+        if (!coachCode) return null;
+        const pos = Number(item.position ?? item.pos ?? item.sequence ?? idx + 1);
+        return {
+          coach: coachCode,
+          classCode: cleanPrsField(item.class || item.classCode).toUpperCase(),
+          position: Number.isFinite(pos) && pos > 0 ? pos : idx + 1
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.position - b.position);
+
+    cachedPayload = {
+      trainNo: num,
+      boardingStation: from,
+      travelDate: dateIso,
+      liveStatus: liveStatus || {
+        available: false,
+        delayMin: 0,
+        delayStr: 'Live GPS telemetry starts on travel day'
+      },
+      rakeComposition,
+      totalCoaches: rakeComposition.length,
+      fetchedAt: new Date().toISOString()
+    };
+
+    await cacheSetJson(redisKey, cachedPayload, LIVE_TRACK_CACHE_TTL_SEC);
+  }
+
+  const coachPositions = targetCoaches.map((coachCode) => {
+    const match = (cachedPayload.rakeComposition || []).find((c) => c.coach === coachCode);
+    return {
+      coach: coachCode,
+      position: match ? match.position : null,
+      totalCoaches: cachedPayload.totalCoaches || null,
+      label: match
+        ? cachedPayload.totalCoaches
+          ? `${coachCode}: Coach #${match.position} of ${cachedPayload.totalCoaches} from engine`
+          : `${coachCode}: Coach #${match.position} from engine`
+        : `${coachCode}: Position available after charting`
+    };
+  });
+
+  return {
+    ...cachedPayload,
+    coachPositions
+  };
 }
 
 export async function fetchTrainFullSchedule({

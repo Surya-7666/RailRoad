@@ -10,6 +10,7 @@ import {
   getTrainClassesHandler,
   getTrainScheduleHandler,
   getPnrStatusHandler,
+  getTrainLiveCoachHandler,
   getStationsHandler,
   getHubsHandler,
   saveJourneyHandler,
@@ -136,6 +137,7 @@ router.get('/airports', getAirportsHandler);
 router.get('/train-classes', getTrainClassesHandler);
 router.get('/train-schedule', getTrainScheduleHandler);
 router.get('/pnr/:pnr', getPnrStatusHandler);
+router.get('/live-coach', getTrainLiveCoachHandler);
 router.get('/stations', getStationsHandler);
 router.get('/hubs', getHubsHandler);
 

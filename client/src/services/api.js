@@ -39,6 +39,37 @@ export async function fetchPnrStatus(pnr, { forceRefresh = false } = {}) {
   return data;
 }
 
+export async function fetchTrainLiveAndCoachPosition({
+  trainNo,
+  boardingStation = '',
+  travelDate = '',
+  coaches = [],
+  forceRefresh = false
+}) {
+  const cleanTrain = String(trainNo || '').trim();
+  if (!cleanTrain) {
+    throw new Error('Train number is required');
+  }
+
+  const url = buildApiUrl('/live-coach');
+  url.searchParams.set('trainNo', cleanTrain);
+  if (boardingStation) url.searchParams.set('boardingStation', boardingStation);
+  if (travelDate) url.searchParams.set('date', travelDate);
+  if (Array.isArray(coaches) && coaches.length > 0) {
+    url.searchParams.set('coaches', coaches.join(','));
+  }
+  if (forceRefresh) {
+    url.searchParams.set('forceRefresh', 'true');
+  }
+
+  const res = await fetch(url.toString());
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || 'Unable to fetch live delay & coach position');
+  }
+  return data;
+}
+
 export async function fetchStationSuggestions(
   query,
   { localOnly = false, signal = undefined } = {}
