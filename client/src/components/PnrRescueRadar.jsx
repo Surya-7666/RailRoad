@@ -36,6 +36,16 @@ function getPassengerBadgeStyle(passenger) {
   return 'bg-red-50 text-red-700 border-red-200';
 }
 
+function formatPassengerSeatLabel(p) {
+  if (p.seatLabel) return p.seatLabel;
+  if (p.coach && p.berthNumber) {
+    return p.berth ? `${p.coach} / ${p.berthNumber} (${p.berth})` : `${p.coach} / ${p.berthNumber}`;
+  }
+  if (p.coach) return `Coach ${p.coach}`;
+  if (p.berthNumber) return p.berth ? `Seat ${p.berthNumber} (${p.berth})` : `Seat ${p.berthNumber}`;
+  return '';
+}
+
 export default function PnrRescueRadar({ onRescuePnr }) {
   const [pnrInput, setPnrInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -77,6 +87,12 @@ export default function PnrRescueRadar({ onRescuePnr }) {
     ? formatSafeDisplayDate(pnrResult.travelDate, pnrResult.displayDate)
     : '';
 
+  const showMaskedSeatHint =
+    pnrResult &&
+    pnrResult.chartPrepared &&
+    pnrResult.passengers.some((p) => p.isConfirmed) &&
+    !pnrResult.passengers.some((p) => Boolean(formatPassengerSeatLabel(p)));
+
   return (
     <div className="bg-white/95 backdrop-blur-xs rounded-2xl sm:rounded-3xl border border-zinc-200 shadow-sm p-3.5 sm:p-5 space-y-3">
       {/* Compact Header + Inline PNR Form */}
@@ -98,7 +114,7 @@ export default function PnrRescueRadar({ onRescuePnr }) {
               </span>
             </div>
             <p className="text-xs text-zinc-500">
-              Paste a 10-digit PNR to check live charting &amp; auto-build a backup Rail + Bus route if Waitlisted.
+              Paste a 10-digit PNR to check live charting, coach/berth status &amp; auto-build a backup Rail + Bus route if Waitlisted.
             </p>
           </div>
         </div>
@@ -224,33 +240,47 @@ export default function PnrRescueRadar({ onRescuePnr }) {
             </div>
           </div>
 
-          {/* Passenger Status Pills */}
-          <div className="flex flex-wrap items-center gap-2">
-            {pnrResult.passengers.map((p) => (
-              <div
-                key={p.number}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
-                  p
-                )}`}
-              >
-                {p.isConfirmed ? (
-                  <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                ) : p.isRac ? (
-                  <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>P{p.number}:</span>
-                <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
-                  {p.currentStatus}
-                </span>
-                {p.coach && p.berthNumber && (
-                  <span className="opacity-80">
-                    ({p.coach}/{p.berthNumber} {p.berth})
-                  </span>
-                )}
-              </div>
-            ))}
+          {/* Passenger Status + Coach/Seat Pills */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {pnrResult.passengers.map((p) => {
+                const seatText = formatPassengerSeatLabel(p);
+                return (
+                  <div
+                    key={p.number}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
+                      p
+                    )}`}
+                  >
+                    {p.isConfirmed ? (
+                      <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                    ) : p.isRac ? (
+                      <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>P{p.number}:</span>
+                    <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
+                      {p.currentStatus}
+                    </span>
+                    {seatText && (
+                      <span
+                        className="ml-0.5 px-1.5 py-0.5 rounded-md bg-white/80 text-[#111827] border border-emerald-200/80 text-[11px]"
+                        style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+                      >
+                        {seatText}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {showMaskedSeatHint && (
+              <p className="text-[11px] text-zinc-500">
+                Coach &amp; berth numbers are masked by Indian Railways public PRS — check your IRCTC SMS or ticket PDF for exact seat numbers.
+              </p>
+            )}
           </div>
 
           {/* Rescue Trigger Bar */}

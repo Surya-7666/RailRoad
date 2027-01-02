@@ -36,6 +36,84 @@ const CLASS_DISPLAY_NAMES = {
   GN: 'General (GN)'
 };
 
+const BERTH_SHORT_CODES = {
+  LB: 'LB',
+  LOWER: 'LB',
+  'LOWER BERTH': 'LB',
+  MB: 'MB',
+  MIDDLE: 'MB',
+  'MIDDLE BERTH': 'MB',
+  UB: 'UB',
+  UPPER: 'UB',
+  'UPPER BERTH': 'UB',
+  SL: 'SL',
+  'SIDE LOWER': 'SL',
+  'SIDE LOWER BERTH': 'SL',
+  SU: 'SU',
+  'SIDE UPPER': 'SU',
+  'SIDE UPPER BERTH': 'SU',
+  WS: 'WS',
+  WINDOW: 'WS',
+  'WINDOW SIDE': 'WS',
+  AS: 'AS',
+  AISLE: 'AS',
+  SM: 'SM',
+  'SIDE MIDDLE': 'SM',
+  CABIN: 'CABIN',
+  COUPE: 'COUPE'
+};
+
+function cleanPrsField(val) {
+  const s = String(val ?? '').trim();
+  if (!s || /^(n\.?a\.?|none|null|undefined|-|--|0)$/i.test(s)) return '';
+  return s;
+}
+
+function normalizeBerthCode(rawBerth) {
+  const clean = cleanPrsField(rawBerth).toUpperCase().replace(/\s+/g, ' ');
+  if (!clean || clean === 'NC' || clean === 'NO CHOICE') return '';
+  return BERTH_SHORT_CODES[clean] || clean;
+}
+
+function extractPassengerSeatDetails(p, currentStatus, bookingStatus) {
+  let coach = cleanPrsField(p.coach || p.coachPosition || p.coachNo || p.coach_no).toUpperCase();
+  let berthNumber = cleanPrsField(
+    p.berthNumber || p.berthNo || p.berth_no || p.seatNumber || p.seatNo || p.seat_no
+  ).toUpperCase();
+  let berth = normalizeBerthCode(p.berth || p.berthType || p.berth_type || p.seatType);
+
+  // Also check inline PRS status strings like "CNF/B2/45", "CNF / B2 / 45 / LB", or "B2/45"
+  for (const statusStr of [currentStatus, bookingStatus]) {
+    if (coach && berthNumber) break;
+    const inlineMatch = String(statusStr || '')
+      .toUpperCase()
+      .match(
+        /(?:CNF|CONFIRM|RAC)?\s*[/,-]?\s*([A-Z]{1,3}\d{0,2})\s*[/,-]\s*(\d{1,3})(?:\s*[/,-]\s*([A-Z]{2,12}))?/
+      );
+    if (inlineMatch) {
+      const candidateCoach = inlineMatch[1];
+      if (!/^(CNF|RAC|WL|RLWL|PQWL|TQWL|GNWL|RSWL|REG)$/.test(candidateCoach)) {
+        if (!coach) coach = candidateCoach;
+        if (!berthNumber) berthNumber = inlineMatch[2];
+        if (!berth && inlineMatch[3]) {
+          berth = normalizeBerthCode(inlineMatch[3]);
+        }
+      }
+    }
+  }
+
+  let seatLabel = '';
+  if (coach && berthNumber) {
+    seatLabel = berth ? `${coach} / ${berthNumber} (${berth})` : `${coach} / ${berthNumber}`;
+  } else if (coach) {
+    seatLabel = `Coach ${coach}`;
+  } else if (berthNumber) {
+    seatLabel = berth ? `Seat ${berthNumber} (${berth})` : `Seat ${berthNumber}`;
+  }
+
+  return { coach, berthNumber, berth, seatLabel };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -522,13 +600,20 @@ export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
         upper.includes('CONFIRM') ||
         /^[A-Z]{1,3}\d*\s*\/\s*\d+/.test(upper));
 
+    const { coach, berthNumber, berth, seatLabel } = extractPassengerSeatDetails(
+      p,
+      currentStatus,
+      bookingStatus
+    );
+
     return {
       number: Number(p.number || p.passengerNo || idx + 1),
       bookingStatus,
       currentStatus,
-      coach: String(p.coach || '').trim(),
-      berthNumber: String(p.berthNumber || p.berthNo || '').trim(),
-      berth: String(p.berth || p.berthType || '').trim(),
+      coach,
+      berthNumber,
+      berth,
+      seatLabel,
       isConfirmed,
       isWaitlisted,
       isRac
@@ -537,6 +622,7 @@ export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
 
   const hasWaitlist = passengers.some((p) => p.isWaitlisted);
   const hasRac = passengers.some((p) => p.isRac);
+  const hasSeatDetails = passengers.some((p) => Boolean(p.seatLabel));
   const chartStatus = String(
     data.chartStatus || (data.chartPrepared ? 'Chart Prepared' : 'Chart Not Prepared')
   ).trim();
@@ -573,6 +659,7 @@ export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
     chartStatus,
     chartPrepared,
     passengers,
+    hasSeatDetails,
     hasWaitlist,
     hasRac,
     needsRescue,
