@@ -8,6 +8,7 @@ import FlightBusSearchPage from './components/FlightBusSearchPage';
 import AccountDrawer from './components/AccountDrawer';
 import BookingsDrawer from './components/BookingsDrawer';
 import HelpModal from './components/HelpModal';
+import PnrRadarModal from './components/PnrRadarModal';
 import Footer from './components/Footer';
 import {
   searchLiveRoutes,
@@ -77,6 +78,7 @@ export default function App() {
   // Drawers & Modals
   const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [pnrModalOpen, setPnrModalOpen] = useState(false);
   const [bookingsDrawerOpen, setBookingsDrawerOpen] = useState(false);
   const [savedTrips, setSavedTrips] = useState([]);
   const [loadingSaved, setLoadingSaved] = useState(false);
@@ -859,6 +861,7 @@ export default function App() {
         onNavigateWelcome={() => setView('WELCOME')}
         onNavigateSearch={() => handleEnterSearch()}
         onNavigateFlightBus={() => handleEnterFlightBus()}
+        onOpenPnrModal={() => setPnrModalOpen(true)}
         onOpenBookings={handleOpenBookings}
         onOpenHelp={() => setHelpOpen(true)}
         onOpenAccount={() => {
@@ -995,6 +998,12 @@ export default function App() {
       />
 
       <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
+
+      <PnrRadarModal
+        isOpen={pnrModalOpen}
+        onClose={() => setPnrModalOpen(false)}
+        onRescuePnr={(payload) => handleEnterSearch(payload)}
+      />
 
       <BookingsDrawer
         isOpen={bookingsDrawerOpen}

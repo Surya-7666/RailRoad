@@ -23,6 +23,7 @@ import {
 } from '@phosphor-icons/react';
 import StationInput from './StationInput';
 import ThemeDatePicker from './ThemeDatePicker';
+import PnrRescueRadar from './PnrRescueRadar';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -586,8 +587,8 @@ export default function HeroHome({
         </div>
       </section>
 
-      {/* 2. Floating White Search Card Overlapping Hero */}
-      <div className="gsap-search-dock max-w-7xl 2xl:max-w-[1440px] w-full mx-auto px-3 sm:px-6 lg:px-8 -mt-14 sm:-mt-20 relative z-20">
+      {/* 2. Floating White Search Card + Public PNR Rescue Radar Overlapping Hero */}
+      <div className="gsap-search-dock max-w-7xl 2xl:max-w-[1440px] w-full mx-auto px-3 sm:px-6 lg:px-8 -mt-14 sm:-mt-20 relative z-20 space-y-3 sm:space-y-4">
         <section
           aria-label="Multi-modal rescue search"
           className="bg-white border border-zinc-200 rounded-2xl sm:rounded-3xl shadow-xl p-3.5 sm:p-5 lg:p-6 flex flex-col gap-3.5"
@@ -689,6 +690,9 @@ export default function HeroHome({
             </div>
           </form>
         </section>
+
+        {/* Public PNR Waitlist Rescue Radar — works with zero sign-in */}
+        <PnrRescueRadar onRescuePnr={onLaunchSearch} />
       </div>
 
       {/* Kinetic Scroll-Scrubbed Text Marquee Strip */}

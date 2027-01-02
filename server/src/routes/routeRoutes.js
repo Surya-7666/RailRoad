@@ -9,6 +9,7 @@ import {
   getAirportsHandler,
   getTrainClassesHandler,
   getTrainScheduleHandler,
+  getPnrStatusHandler,
   getStationsHandler,
   getHubsHandler,
   saveJourneyHandler,
@@ -134,6 +135,7 @@ router.post('/flight-bus/search', validateBody(flightBusSearchSchema), searchFli
 router.get('/airports', getAirportsHandler);
 router.get('/train-classes', getTrainClassesHandler);
 router.get('/train-schedule', getTrainScheduleHandler);
+router.get('/pnr/:pnr', getPnrStatusHandler);
 router.get('/stations', getStationsHandler);
 router.get('/hubs', getHubsHandler);
 

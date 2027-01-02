@@ -5,7 +5,8 @@ import { searchAirports } from '../data/indianAirports.js';
 import {
   searchAllIndianStations,
   fetchTrainClassFaresAndAvailability,
-  fetchTrainFullSchedule
+  fetchTrainFullSchedule,
+  fetchPnrStatus
 } from '../services/providers/railProvider.js';
 import {
   searchMultiModalRoutes,
@@ -393,6 +394,29 @@ export async function deleteSavedJourneyHandler(req, res, next) {
     return res.status(200).json({
       success: true,
       message: 'Saved journey removed'
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function getPnrStatusHandler(req, res, next) {
+  try {
+    const pnr = String(req.params.pnr || '').replace(/\D/g, '');
+    const forceRefresh = String(req.query.forceRefresh || '').toLowerCase() === 'true';
+
+    if (!/^\d{10}$/.test(pnr)) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid 10-digit Indian Railways PNR number is required'
+      });
+    }
+
+    const pnrData = await fetchPnrStatus({ pnr, forceRefresh });
+
+    return res.status(200).json({
+      success: true,
+      ...pnrData
     });
   } catch (error) {
     return next(error);

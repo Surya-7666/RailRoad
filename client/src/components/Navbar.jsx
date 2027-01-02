@@ -4,6 +4,7 @@ import {
   Train,
   AirplaneTilt,
   Ticket,
+  MagnifyingGlass,
   Question,
   Lightning,
   X,
@@ -26,6 +27,7 @@ export default function Navbar({
   onNavigateWelcome,
   onNavigateSearch,
   onNavigateFlightBus,
+  onOpenPnrModal,
   onOpenBookings,
   onOpenHelp,
   onOpenAccount,
@@ -223,8 +225,21 @@ export default function Navbar({
               })}
             </nav>
 
-            {/* Right: Tactile Utility Capsules + Jet-Black/Orange Sign-In */}
+            {/* Right: Public PNR Radar + Tactile Utility Capsules + Jet-Black/Orange Sign-In */}
             <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={onOpenPnrModal}
+                aria-label="Check PNR Status"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-full bg-[#FFF7ED] hover:bg-[#F97316] text-[#C2410C] hover:text-white border border-[#FDBA74] hover:border-[#F97316] text-xs font-bold shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer group"
+              >
+                <MagnifyingGlass
+                  weight="bold"
+                  className="w-3.5 h-3.5 text-[#F97316] group-hover:text-white shrink-0 transition-colors"
+                />
+                <span>PNR Status</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onOpenBookings}

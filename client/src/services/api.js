@@ -20,6 +20,25 @@ async function getAuthHeaders() {
     : { 'Content-Type': 'application/json' };
 }
 
+export async function fetchPnrStatus(pnr, { forceRefresh = false } = {}) {
+  const cleanPnr = String(pnr || '').replace(/\D/g, '');
+  if (!/^\d{10}$/.test(cleanPnr)) {
+    throw new Error('Please enter a valid 10-digit PNR number');
+  }
+
+  const url = buildApiUrl(`/pnr/${encodeURIComponent(cleanPnr)}`);
+  if (forceRefresh) {
+    url.searchParams.set('forceRefresh', 'true');
+  }
+
+  const res = await fetch(url.toString());
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || 'Unable to fetch live PNR status');
+  }
+  return data;
+}
+
 export async function fetchStationSuggestions(
   query,
   { localOnly = false, signal = undefined } = {}

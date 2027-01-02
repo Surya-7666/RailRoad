@@ -6,14 +6,13 @@ import {
 } from '../../config/redis.js';
 
 /**
- * Live Indian Railways Provider — A-to-Z Full Class Enrichment & Real-Time Streaming
+ * Live Indian Railways Provider — A-to-Z Full Class Enrichment, PNR Radar & Real-Time Streaming
  * - Caches station lookups (24h), fares (24h), train master (12h), schedules (7d),
- *   cancelled trains (30m), and live PRS class seat availability (90s) in Redis
- * - Enriches 100% of running trains (A to Z) across ALL active classes (1A, 2A, 3A, 3E, SL, CC, EC, 2S)
- * - Fast-path station autocomplete bypasses the train queue with a 2s timeout
+ *   cancelled trains (30m), PNR status (5m), and live PRS class seat availability (90s) in Redis
  */
 
 const CLASS_CACHE_TTL_SEC = 90;
+const PNR_CACHE_TTL_SEC = 5 * 60;
 const STATION_CACHE_TTL_SEC = 24 * 60 * 60;
 const TRAIN_MASTER_TTL_SEC = 12 * 60 * 60;
 const SCHEDULE_CACHE_TTL_SEC = 7 * 24 * 60 * 60;
@@ -90,7 +89,7 @@ async function fetchIrctcJson(urlString, retries = 1) {
 
         const doNotRetry =
           res.status === 404 ||
-          /unreserved|does not have prs|invalid train|not running|does not stop|invalid class|not found/i.test(
+          /unreserved|does not have prs|invalid train|not running|does not stop|invalid class|not found|invalid pnr|flushed/i.test(
             String(apiMsg)
           );
 
@@ -127,6 +126,29 @@ function ensureLiveIsoDate(isoDate) {
     return today;
   }
   return clean;
+}
+
+function parseAnyDateToIso(rawDateStr) {
+  const s = String(rawDateStr || '').trim();
+  if (!s) return getTodayIstIso();
+
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+
+  const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+  }
+
+  const parsedMs = Date.parse(s);
+  if (!Number.isNaN(parsedMs)) {
+    const istDate = new Date(parsedMs + 5.5 * 60 * 60 * 1000);
+    return istDate.toISOString().split('T')[0];
+  }
+
+  return getTodayIstIso();
 }
 
 function formatIsoToDdmmyyyy(isoDate) {
@@ -370,6 +392,164 @@ async function fetchTrainMasterInfo(trainNo) {
   } catch {
     return null;
   }
+}
+
+export async function fetchPnrStatus({ pnr, forceRefresh = false }) {
+  const cleanPnr = String(pnr || '').replace(/\D/g, '');
+  if (!/^\d{10}$/.test(cleanPnr)) {
+    throw new Error('Please enter a valid 10-digit Indian Railways PNR number.');
+  }
+  if (!env.IRCTC_API_KEY) {
+    throw new Error('IRCTC_API_KEY is missing in server/.env');
+  }
+
+  const redisKey = `railroad:irctc:pnr:${cleanPnr}`;
+  if (!forceRefresh) {
+    const cached = await cacheGetJson(redisKey);
+    if (cached && cached.pnr === cleanPnr) {
+      return { ...cached, cacheStatus: 'REDIS_HIT' };
+    }
+  }
+
+  const json = await fetchIrctcJson(
+    `https://api.irctc.dev/api/v1/pnr/${encodeURIComponent(cleanPnr)}`,
+    1
+  );
+  const data = json?.data || json;
+  if (!data || (!data.trainNumber && !data.trainNo && !Array.isArray(data.passengers))) {
+    throw new Error(`No active PNR record found for ${cleanPnr}. Check the digits or verify if the journey has passed.`);
+  }
+
+  const rawFrom = data.from || data.boardingPoint || data.source || {};
+  const rawTo = data.to || data.destination || data.reservationUpto || {};
+
+  const fromCode = String(
+    typeof rawFrom === 'object'
+      ? rawFrom.code || rawFrom.stationCode || ''
+      : data.fromCode || data.boardingStation || rawFrom || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const toCode = String(
+    typeof rawTo === 'object'
+      ? rawTo.code || rawTo.stationCode || ''
+      : data.toCode || data.destinationStation || rawTo || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const [fromMeta, toMeta] = await Promise.all([
+    fromCode ? fetchStationMetadata(fromCode) : Promise.resolve(null),
+    toCode ? fetchStationMetadata(toCode) : Promise.resolve(null)
+  ]);
+
+  const fromName = String(
+    (typeof rawFrom === 'object' && (rawFrom.name || rawFrom.stationName)) ||
+      fromMeta?.name ||
+      fromCode
+  ).trim();
+  const fromCity = String(fromMeta?.city || cleanCityFromStationName(fromName, fromCode)).trim();
+
+  const toName = String(
+    (typeof rawTo === 'object' && (rawTo.name || rawTo.stationName)) ||
+      toMeta?.name ||
+      toCode
+  ).trim();
+  const toCity = String(toMeta?.city || cleanCityFromStationName(toName, toCode)).trim();
+
+  const rawJourneyDate =
+    data.doj ||
+    data.journeyDate ||
+    (typeof rawFrom === 'object' ? rawFrom.time || rawFrom.date : '') ||
+    '';
+  const travelDate = parseAnyDateToIso(rawJourneyDate);
+
+  const rawPassengers = Array.isArray(data.passengers)
+    ? data.passengers
+    : Array.isArray(data.passengerList)
+      ? data.passengerList
+      : [];
+
+  const passengers = rawPassengers.map((p, idx) => {
+    const currentStatus = String(
+      p.currentStatus || p.current_status || p.status || 'UNKNOWN'
+    ).trim();
+    const bookingStatus = String(
+      p.bookingStatus || p.booking_status || currentStatus
+    ).trim();
+    const upper = currentStatus.toUpperCase();
+
+    const isWaitlisted =
+      upper.includes('WL') || upper.includes('WAITLIST') || upper.includes('REGRET');
+    const isRac = upper.includes('RAC');
+    const isConfirmed =
+      !isWaitlisted &&
+      !isRac &&
+      (upper.includes('CNF') ||
+        upper.includes('CONFIRM') ||
+        /^[A-Z]{1,3}\d*\s*\/\s*\d+/.test(upper));
+
+    return {
+      number: Number(p.number || p.passengerNo || idx + 1),
+      bookingStatus,
+      currentStatus,
+      coach: String(p.coach || '').trim(),
+      berthNumber: String(p.berthNumber || p.berthNo || '').trim(),
+      berth: String(p.berth || p.berthType || '').trim(),
+      isConfirmed,
+      isWaitlisted,
+      isRac
+    };
+  });
+
+  const hasWaitlist = passengers.some((p) => p.isWaitlisted);
+  const hasRac = passengers.some((p) => p.isRac);
+  const chartStatus = String(
+    data.chartStatus || (data.chartPrepared ? 'Chart Prepared' : 'Chart Not Prepared')
+  ).trim();
+  const chartPrepared =
+    Boolean(data.chartPrepared) || /prepared/i.test(chartStatus) && !/not\s+prepared/i.test(chartStatus);
+
+  const needsRescue = hasWaitlist || hasRac;
+  const rescueReason = hasWaitlist
+    ? chartPrepared
+      ? 'Final chart prepared with Waitlisted passengers — book a backup Rail + Bus route immediately.'
+      : 'Passenger(s) currently Waitlisted — launch a backup Rail + Bus rescue plan before seats sell out.'
+    : hasRac
+      ? 'Ticket is in RAC — check confirmed Rail + Bus alternatives if you need a full berth.'
+      : 'All passengers confirmed — you can still compare faster multi-modal options if needed.';
+
+  const normalizedPnr = {
+    pnr: cleanPnr,
+    trainNo: String(data.trainNumber || data.trainNo || '').trim(),
+    trainName: String(data.trainName || data.name || 'Indian Railways Express').trim(),
+    classCode: String(data.class || data.classCode || data.journeyClass || '').trim().toUpperCase(),
+    quota: String(data.quota || 'GN').trim().toUpperCase(),
+    from: {
+      code: fromCode,
+      name: fromName,
+      city: fromCity
+    },
+    to: {
+      code: toCode,
+      name: toName,
+      city: toCity
+    },
+    travelDate,
+    displayDate: formatIrctcShortDate(travelDate),
+    chartStatus,
+    chartPrepared,
+    passengers,
+    hasWaitlist,
+    hasRac,
+    needsRescue,
+    rescueReason,
+    refreshedAt: new Date().toISOString()
+  };
+
+  await cacheSetJson(redisKey, normalizedPnr, PNR_CACHE_TTL_SEC);
+  return { ...normalizedPnr, cacheStatus: 'LIVE_FETCH' };
 }
 
 export async function fetchTrainFullSchedule({
