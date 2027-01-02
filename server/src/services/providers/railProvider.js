@@ -78,17 +78,29 @@ function normalizeBerthCode(rawBerth) {
 function extractPassengerSeatDetails(p, currentStatus, bookingStatus) {
   let coach = cleanPrsField(p.coach || p.coachPosition || p.coachNo || p.coach_no).toUpperCase();
   let berthNumber = cleanPrsField(
-    p.berthNumber || p.berthNo || p.berth_no || p.seatNumber || p.seatNo || p.seat_no
+    p.seat ||
+      p.seatNumber ||
+      p.seatNo ||
+      p.seat_no ||
+      p.berthNumber ||
+      p.berthNo ||
+      p.berth_no
   ).toUpperCase();
   let berth = normalizeBerthCode(p.berth || p.berthType || p.berth_type || p.seatType);
 
-  // Also check inline PRS status strings like "CNF/B2/45", "CNF / B2 / 45 / LB", or "B2/45"
-  for (const statusStr of [currentStatus, bookingStatus]) {
-    if (coach && berthNumber) break;
+  // Also parse combined PRS strings like p.raw ("CNF/S4/65/LB" or "CNF B2 45 LB")
+  for (const statusStr of [
+    p.raw,
+    p.rawStatus,
+    p.currentStatusDetails,
+    currentStatus,
+    bookingStatus
+  ]) {
+    if (coach && berthNumber && berth) break;
     const inlineMatch = String(statusStr || '')
       .toUpperCase()
       .match(
-        /(?:CNF|CONFIRM|RAC)?\s*[/,-]?\s*([A-Z]{1,3}\d{0,2})\s*[/,-]\s*(\d{1,3})(?:\s*[/,-]\s*([A-Z]{2,12}))?/
+        /(?:(?:CNF|CONFIRM|RAC)\s*[/,\s-]+\s*)?([A-Z]{1,3}\d{0,2})\s*[/,\s-]+\s*(\d{1,3})(?:\s*[/,\s-]+\s*([A-Z]{2,12}))?/
       );
     if (inlineMatch) {
       const candidateCoach = inlineMatch[1];
