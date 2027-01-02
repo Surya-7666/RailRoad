@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Ticket,
   MagnifyingGlass,
@@ -9,9 +9,17 @@ import {
   ArrowsClockwise,
   ArrowRight,
   Train,
-  X
+  X,
+  Trash,
+  BookmarkSimple
 } from '@phosphor-icons/react';
 import { fetchPnrStatus } from '../services/api';
+
+const SAVED_PASSES_KEY = 'railroad_active_pnr_passes_v1';
+const PASS_SYNC_EVENT = 'railroad:pnr-passes-updated';
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+// Keep pass active until 8:00 PM IST the day after travelDate so overnight trains stay visible through arrival
+const PASS_RETENTION_AFTER_START_MS = 44 * 60 * 60 * 1000;
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -24,6 +32,49 @@ function formatSafeDisplayDate(isoDate, fallbackText = '') {
   const d = Number(match[3]);
   const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   return `${WEEKDAYS[utcDay]}, ${String(d).padStart(2, '0')} ${MONTHS[m - 1]}`;
+}
+
+function getPassExpiryTimestampMs(travelDateIso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(travelDateIso || '').trim());
+  if (!match) return Date.now() + 24 * 60 * 60 * 1000;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const journeyMidnightIstInUtcMs = Date.UTC(y, m - 1, d, 0, 0, 0) - IST_OFFSET_MS;
+  return journeyMidnightIstInUtcMs + PASS_RETENTION_AFTER_START_MS;
+}
+
+function isPassExpired(pass) {
+  if (!pass || !pass.pnr) return true;
+  const expiryMs = getPassExpiryTimestampMs(pass.travelDate);
+  return Date.now() > expiryMs;
+}
+
+function readActivePassesFromStorage() {
+  try {
+    const raw = window.localStorage.getItem(SAVED_PASSES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter((item) => !isPassExpired(item));
+    if (valid.length !== parsed.length) {
+      window.localStorage.setItem(SAVED_PASSES_KEY, JSON.stringify(valid));
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeActivePassesToStorage(passes) {
+  try {
+    const valid = passes.filter((item) => !isPassExpired(item)).slice(0, 6);
+    window.localStorage.setItem(SAVED_PASSES_KEY, JSON.stringify(valid));
+    window.dispatchEvent(new Event(PASS_SYNC_EVENT));
+    return valid;
+  } catch {
+    return passes;
+  }
 }
 
 function getPassengerBadgeStyle(passenger) {
@@ -46,52 +97,288 @@ function formatPassengerSeatLabel(p) {
   return '';
 }
 
+function PnrTicketCard({
+  pnrData,
+  isSavedPass = false,
+  refreshing = false,
+  onRefresh,
+  onRemove,
+  onRescue
+}) {
+  const shownDate = formatSafeDisplayDate(pnrData.travelDate, pnrData.displayDate);
+
+  const showMaskedSeatHint =
+    pnrData.chartPrepared &&
+    Array.isArray(pnrData.passengers) &&
+    pnrData.passengers.some((p) => p.isConfirmed) &&
+    !pnrData.passengers.some((p) => Boolean(formatPassengerSeatLabel(p)));
+
+  return (
+    <div
+      className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 animate-slide-in ${
+        pnrData.needsRescue
+          ? 'bg-gradient-to-r from-[#FFF7ED] via-white to-red-50/40 border-[#FDBA74]'
+          : 'bg-zinc-50 border-zinc-200'
+      }`}
+    >
+      {/* Ticket Perforation Header Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-dashed border-zinc-300/90">
+        <div className="flex items-center gap-2">
+          <span
+            className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white border border-zinc-200 text-[#111827] tracking-wider"
+            style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+          >
+            PNR {pnrData.pnr}
+          </span>
+          {isSavedPass && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <BookmarkSimple weight="fill" className="w-3 h-3" />
+              Saved Pass • Auto-clears after trip
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+              pnrData.chartPrepared
+                ? 'bg-[#111827] text-white border-[#111827]'
+                : 'bg-white text-zinc-700 border-zinc-200'
+            }`}
+          >
+            {pnrData.chartStatus}
+          </span>
+
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => onRefresh(pnrData.pnr)}
+            title="Refresh live PNR status"
+            className="p-1.5 rounded-full bg-white border border-zinc-200 hover:border-[#F97316] text-[#111827] cursor-pointer disabled:opacity-50"
+          >
+            <ArrowsClockwise
+              weight="bold"
+              className={`w-3.5 h-3.5 text-[#F97316] ${refreshing ? 'animate-spin' : ''}`}
+            />
+          </button>
+
+          {isSavedPass && onRemove && (
+            <button
+              type="button"
+              onClick={() => onRemove(pnrData.pnr)}
+              title="Remove saved pass"
+              aria-label={`Remove saved PNR ${pnrData.pnr}`}
+              className="p-1.5 rounded-full bg-white border border-zinc-200 hover:border-red-300 hover:bg-red-50 text-zinc-500 hover:text-red-600 cursor-pointer transition"
+            >
+              <Trash weight="bold" className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Train & Corridor Header */}
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-[#111827] text-white"
+            style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+          >
+            <Train weight="fill" className="w-3 h-3 text-[#F97316]" />
+            {pnrData.trainNo}
+          </span>
+          <span className="text-sm font-extrabold text-[#111827]">
+            {pnrData.trainName}
+          </span>
+          {pnrData.classCode && (
+            <span
+              className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white border border-zinc-200 text-zinc-700"
+              style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+            >
+              {pnrData.classCode} • {pnrData.quota}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600">
+          <strong className="text-[#111827]">
+            {pnrData.from?.name} ({pnrData.from?.code})
+          </strong>
+          <ArrowRight weight="bold" className="w-3 h-3 text-[#F97316]" />
+          <strong className="text-[#111827]">
+            {pnrData.to?.name} ({pnrData.to?.code})
+          </strong>
+          <span className="text-zinc-300">|</span>
+          <span className="font-bold text-[#EA580C]">{shownDate}</span>
+        </div>
+      </div>
+
+      {/* Passenger Status + Coach/Seat Pills */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {(pnrData.passengers || []).map((p) => {
+            const seatText = formatPassengerSeatLabel(p);
+            return (
+              <div
+                key={p.number}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
+                  p
+                )}`}
+              >
+                {p.isConfirmed ? (
+                  <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                ) : p.isRac ? (
+                  <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>P{p.number}:</span>
+                <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
+                  {p.currentStatus}
+                </span>
+                {seatText && (
+                  <span
+                    className="ml-0.5 px-1.5 py-0.5 rounded-md bg-white/85 text-[#111827] border border-emerald-200/80 text-[11px]"
+                    style={{ fontFamily: '"Spline Sans Mono", monospace' }}
+                  >
+                    {seatText}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {showMaskedSeatHint && (
+          <p className="text-[11px] text-zinc-500">
+            Coach &amp; berth numbers are masked by Indian Railways public PRS — check your IRCTC SMS or ticket PDF for exact seat numbers.
+          </p>
+        )}
+      </div>
+
+      {/* Rescue Trigger Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-200/80">
+        <p className="text-xs font-semibold text-[#111827]">{pnrData.rescueReason}</p>
+
+        <button
+          type="button"
+          onClick={() => onRescue(pnrData)}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer ${
+            pnrData.needsRescue
+              ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs'
+              : 'bg-[#111827] hover:bg-black text-white'
+          }`}
+        >
+          <Sparkle weight="fill" className="w-4 h-4" />
+          <span>
+            {pnrData.needsRescue
+              ? `Launch Backup Rail + Bus Plan (${pnrData.from?.code} → ${pnrData.to?.code})`
+              : `Compare Routes (${pnrData.from?.code} → ${pnrData.to?.code})`}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function PnrRescueRadar({ onRescuePnr }) {
   const [pnrInput, setPnrInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [refreshingPnr, setRefreshingPnr] = useState('');
   const [error, setError] = useState('');
-  const [pnrResult, setPnrResult] = useState(null);
+  const [activePnrResult, setActivePnrResult] = useState(null);
+  const [savedPasses, setSavedPasses] = useState(() => readActivePassesFromStorage());
 
-  async function handleCheckPnr(e, forceRefresh = false) {
+  const syncSavedPasses = useCallback(() => {
+    setSavedPasses(readActivePassesFromStorage());
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener(PASS_SYNC_EVENT, syncSavedPasses);
+    window.addEventListener('storage', syncSavedPasses);
+    const cleanupTimer = window.setInterval(syncSavedPasses, 60 * 1000);
+    return () => {
+      window.removeEventListener(PASS_SYNC_EVENT, syncSavedPasses);
+      window.removeEventListener('storage', syncSavedPasses);
+      window.clearInterval(cleanupTimer);
+    };
+  }, [syncSavedPasses]);
+
+  const upsertSavedPass = useCallback((pnrData) => {
+    if (!pnrData || !pnrData.pnr || isPassExpired(pnrData)) return;
+    const current = readActivePassesFromStorage();
+    const filtered = current.filter((item) => item.pnr !== pnrData.pnr);
+    const next = writeActivePassesToStorage([
+      { ...pnrData, savedAt: new Date().toISOString() },
+      ...filtered
+    ]);
+    setSavedPasses(next);
+  }, []);
+
+  const handleRemovePass = useCallback((pnrToRemove) => {
+    const current = readActivePassesFromStorage();
+    const next = writeActivePassesToStorage(
+      current.filter((item) => item.pnr !== pnrToRemove)
+    );
+    setSavedPasses(next);
+    setActivePnrResult((prev) => (prev?.pnr === pnrToRemove ? null : prev));
+  }, []);
+
+  async function handleCheckPnr(e, forceRefresh = false, overrideDigits = '') {
     if (e) e.preventDefault();
-    const digits = pnrInput.replace(/\D/g, '');
+    const digits = (overrideDigits || pnrInput).replace(/\D/g, '');
     if (digits.length !== 10) {
       setError('Enter a 10-digit Indian Railways PNR number.');
       return;
     }
 
-    setLoading(true);
+    if (overrideDigits) {
+      setRefreshingPnr(digits);
+    } else {
+      setLoading(true);
+    }
     setError('');
+
     try {
       const data = await fetchPnrStatus(digits, { forceRefresh });
-      setPnrResult(data);
+      setActivePnrResult(data);
+      upsertSavedPass(data);
     } catch (err) {
       setError(err.message || 'Could not fetch PNR status.');
-      setPnrResult(null);
+      if (!overrideDigits) {
+        setActivePnrResult(null);
+      }
     } finally {
       setLoading(false);
+      setRefreshingPnr('');
     }
   }
 
-  function handleTriggerRescue() {
-    if (!pnrResult || !onRescuePnr) return;
+  function handleTriggerRescue(pnrData) {
+    if (!pnrData || !onRescuePnr) return;
     onRescuePnr({
-      origin: pnrResult.from,
-      destination: pnrResult.to,
-      travelDate: pnrResult.travelDate,
+      origin: pnrData.from,
+      destination: pnrData.to,
+      travelDate: pnrData.travelDate,
       preferredTab: 'STITCHED_RESCUE'
     });
   }
 
-  const shownDate = pnrResult
-    ? formatSafeDisplayDate(pnrResult.travelDate, pnrResult.displayDate)
-    : '';
-
-  const showMaskedSeatHint =
-    pnrResult &&
-    pnrResult.chartPrepared &&
-    pnrResult.passengers.some((p) => p.isConfirmed) &&
-    !pnrResult.passengers.some((p) => Boolean(formatPassengerSeatLabel(p)));
+  // Merge active result with saved passes without duplicating the same PNR card
+  const displayedPasses = (() => {
+    const list = [];
+    const seen = new Set();
+    if (activePnrResult && !isPassExpired(activePnrResult)) {
+      list.push(activePnrResult);
+      seen.add(activePnrResult.pnr);
+    }
+    for (const saved of savedPasses) {
+      if (!seen.has(saved.pnr) && !isPassExpired(saved)) {
+        list.push(saved);
+        seen.add(saved.pnr);
+      }
+    }
+    return list;
+  })();
 
   return (
     <div className="bg-white/95 backdrop-blur-xs rounded-2xl sm:rounded-3xl border border-zinc-200 shadow-sm p-3.5 sm:p-5 space-y-3">
@@ -102,7 +389,7 @@ export default function PnrRescueRadar({ onRescuePnr }) {
             <Ticket weight="duotone" className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3
                 className="text-sm sm:text-base font-extrabold text-[#111827]"
                 style={{ fontFamily: '"Red Hat Display", sans-serif' }}
@@ -110,11 +397,11 @@ export default function PnrRescueRadar({ onRescuePnr }) {
                 PNR Waitlist Rescue Radar
               </h3>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">
-                1-Tap Backup
+                Auto-Saves Pass
               </span>
             </div>
             <p className="text-xs text-zinc-500">
-              Paste a 10-digit PNR to check live charting, coach/berth status &amp; auto-build a backup Rail + Bus route if Waitlisted.
+              Check any 10-digit PNR — it saves as a quick boarding pass until your journey finishes, and builds a backup Rail + Bus route if Waitlisted.
             </p>
           </div>
         </div>
@@ -139,10 +426,9 @@ export default function PnrRescueRadar({ onRescuePnr }) {
                 type="button"
                 onClick={() => {
                   setPnrInput('');
-                  setPnrResult(null);
                   setError('');
                 }}
-                aria-label="Clear PNR"
+                aria-label="Clear PNR input"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
               >
                 <X weight="bold" className="w-3.5 h-3.5" />
@@ -168,142 +454,20 @@ export default function PnrRescueRadar({ onRescuePnr }) {
         </div>
       )}
 
-      {/* Live PNR Result Card */}
-      {pnrResult && (
-        <div
-          className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 animate-slide-in ${
-            pnrResult.needsRescue
-              ? 'bg-gradient-to-r from-[#FFF7ED] via-white to-red-50/40 border-[#FDBA74]'
-              : 'bg-zinc-50 border-zinc-200'
-          }`}
-        >
-          {/* Train & Corridor Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-zinc-200/80">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-[#111827] text-white"
-                  style={{ fontFamily: '"Spline Sans Mono", monospace' }}
-                >
-                  <Train weight="fill" className="w-3 h-3 text-[#F97316]" />
-                  {pnrResult.trainNo}
-                </span>
-                <span className="text-sm font-extrabold text-[#111827]">
-                  {pnrResult.trainName}
-                </span>
-                {pnrResult.classCode && (
-                  <span
-                    className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white border border-zinc-200 text-zinc-700"
-                    style={{ fontFamily: '"Spline Sans Mono", monospace' }}
-                  >
-                    {pnrResult.classCode} • {pnrResult.quota}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600">
-                <strong className="text-[#111827]">
-                  {pnrResult.from?.name} ({pnrResult.from?.code})
-                </strong>
-                <ArrowRight weight="bold" className="w-3 h-3 text-[#F97316]" />
-                <strong className="text-[#111827]">
-                  {pnrResult.to?.name} ({pnrResult.to?.code})
-                </strong>
-                <span className="text-zinc-300">|</span>
-                <span className="font-bold text-[#EA580C]">{shownDate}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 self-start sm:self-auto">
-              <span
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                  pnrResult.chartPrepared
-                    ? 'bg-[#111827] text-white border-[#111827]'
-                    : 'bg-white text-zinc-700 border-zinc-200'
-                }`}
-              >
-                {pnrResult.chartStatus}
-              </span>
-
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handleCheckPnr(null, true)}
-                title="Refresh live PNR status"
-                className="p-1.5 rounded-full bg-white border border-zinc-200 hover:border-[#F97316] text-[#111827] cursor-pointer disabled:opacity-50"
-              >
-                <ArrowsClockwise
-                  weight="bold"
-                  className={`w-3.5 h-3.5 text-[#F97316] ${loading ? 'animate-spin' : ''}`}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* Passenger Status + Coach/Seat Pills */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {pnrResult.passengers.map((p) => {
-                const seatText = formatPassengerSeatLabel(p);
-                return (
-                  <div
-                    key={p.number}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
-                      p
-                    )}`}
-                  >
-                    {p.isConfirmed ? (
-                      <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                    ) : p.isRac ? (
-                      <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>P{p.number}:</span>
-                    <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
-                      {p.currentStatus}
-                    </span>
-                    {seatText && (
-                      <span
-                        className="ml-0.5 px-1.5 py-0.5 rounded-md bg-white/80 text-[#111827] border border-emerald-200/80 text-[11px]"
-                        style={{ fontFamily: '"Spline Sans Mono", monospace' }}
-                      >
-                        {seatText}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {showMaskedSeatHint && (
-              <p className="text-[11px] text-zinc-500">
-                Coach &amp; berth numbers are masked by Indian Railways public PRS — check your IRCTC SMS or ticket PDF for exact seat numbers.
-              </p>
-            )}
-          </div>
-
-          {/* Rescue Trigger Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-200/80">
-            <p className="text-xs font-semibold text-[#111827]">{pnrResult.rescueReason}</p>
-
-            <button
-              type="button"
-              onClick={handleTriggerRescue}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer ${
-                pnrResult.needsRescue
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs'
-                  : 'bg-[#111827] hover:bg-black text-white'
-              }`}
-            >
-              <Sparkle weight="fill" className="w-4 h-4" />
-              <span>
-                {pnrResult.needsRescue
-                  ? `Launch Backup Rail + Bus Plan (${pnrResult.from?.code} → ${pnrResult.to?.code})`
-                  : `Compare Routes (${pnrResult.from?.code} → ${pnrResult.to?.code})`}
-              </span>
-            </button>
-          </div>
+      {/* Saved / Active PNR Boarding Pass Cards */}
+      {displayedPasses.length > 0 && (
+        <div className="space-y-3">
+          {displayedPasses.map((pass) => (
+            <PnrTicketCard
+              key={pass.pnr}
+              pnrData={pass}
+              isSavedPass={savedPasses.some((s) => s.pnr === pass.pnr)}
+              refreshing={refreshingPnr === pass.pnr || (loading && activePnrResult?.pnr === pass.pnr)}
+              onRefresh={(pnrDigits) => handleCheckPnr(null, true, pnrDigits)}
+              onRemove={handleRemovePass}
+              onRescue={handleTriggerRescue}
+            />
+          ))}
         </div>
       )}
     </div>
