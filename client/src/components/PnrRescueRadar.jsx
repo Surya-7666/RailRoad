@@ -11,7 +11,8 @@ import {
   Train,
   X,
   Trash,
-  BookmarkSimple
+  BookmarkSimple,
+  CalendarBlank
 } from '@phosphor-icons/react';
 import { fetchPnrStatus } from '../services/api';
 
@@ -115,32 +116,35 @@ function PnrTicketCard({
 
   return (
     <div
-      className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 animate-slide-in ${
+      className={`rounded-2xl border p-3 sm:p-4 space-y-3 animate-slide-in ${
         pnrData.needsRescue
           ? 'bg-gradient-to-r from-[#FFF7ED] via-white to-red-50/40 border-[#FDBA74]'
-          : 'bg-zinc-50 border-zinc-200'
+          : 'bg-zinc-50/90 border-zinc-200'
       }`}
     >
-      {/* Ticket Perforation Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-dashed border-zinc-300/90">
-        <div className="flex items-center gap-2">
+      {/* Top Boarding Pass Strip: Single aligned row on mobile & desktop */}
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-dashed border-zinc-300">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white border border-zinc-200 text-[#111827] tracking-wider"
+            className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-zinc-200 text-[#111827] tracking-wider whitespace-nowrap"
             style={{ fontFamily: '"Spline Sans Mono", monospace' }}
           >
             PNR {pnrData.pnr}
           </span>
           {isSavedPass && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span
+              title="Saved locally — auto-clears after trip"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+            >
               <BookmarkSimple weight="fill" className="w-3 h-3" />
-              Saved Pass • Auto-clears after trip
+              Saved Pass
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span
-            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+            className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border whitespace-nowrap ${
               pnrData.chartPrepared
                 ? 'bg-[#111827] text-white border-[#111827]'
                 : 'bg-white text-zinc-700 border-zinc-200'
@@ -154,7 +158,8 @@ function PnrTicketCard({
             disabled={refreshing}
             onClick={() => onRefresh(pnrData.pnr)}
             title="Refresh live PNR status"
-            className="p-1.5 rounded-full bg-white border border-zinc-200 hover:border-[#F97316] text-[#111827] cursor-pointer disabled:opacity-50"
+            aria-label="Refresh live PNR status"
+            className="w-7 h-7 rounded-full bg-white border border-zinc-200 hover:border-[#F97316] text-[#111827] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
           >
             <ArrowsClockwise
               weight="bold"
@@ -168,7 +173,7 @@ function PnrTicketCard({
               onClick={() => onRemove(pnrData.pnr)}
               title="Remove saved pass"
               aria-label={`Remove saved PNR ${pnrData.pnr}`}
-              className="p-1.5 rounded-full bg-white border border-zinc-200 hover:border-red-300 hover:bg-red-50 text-zinc-500 hover:text-red-600 cursor-pointer transition"
+              className="w-7 h-7 rounded-full bg-white border border-zinc-200 hover:border-red-300 hover:bg-red-50 text-zinc-500 hover:text-red-600 flex items-center justify-center shrink-0 cursor-pointer transition"
             >
               <Trash weight="bold" className="w-3.5 h-3.5" />
             </button>
@@ -176,22 +181,22 @@ function PnrTicketCard({
         </div>
       </div>
 
-      {/* Train & Corridor Header */}
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Train, Corridor & Date Block */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-[#111827] text-white"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-[#111827] text-white whitespace-nowrap"
             style={{ fontFamily: '"Spline Sans Mono", monospace' }}
           >
             <Train weight="fill" className="w-3 h-3 text-[#F97316]" />
             {pnrData.trainNo}
           </span>
-          <span className="text-sm font-extrabold text-[#111827]">
+          <span className="text-xs sm:text-sm font-extrabold text-[#111827] leading-tight">
             {pnrData.trainName}
           </span>
           {pnrData.classCode && (
             <span
-              className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white border border-zinc-200 text-zinc-700"
+              className="px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-white border border-zinc-200 text-zinc-700 whitespace-nowrap"
               style={{ fontFamily: '"Spline Sans Mono", monospace' }}
             >
               {pnrData.classCode} • {pnrData.quota}
@@ -199,45 +204,61 @@ function PnrTicketCard({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600">
+        {/* Route line */}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 leading-snug">
           <strong className="text-[#111827]">
             {pnrData.from?.name} ({pnrData.from?.code})
           </strong>
-          <ArrowRight weight="bold" className="w-3 h-3 text-[#F97316]" />
+          <ArrowRight weight="bold" className="w-3 h-3 text-[#F97316] shrink-0" />
           <strong className="text-[#111827]">
             {pnrData.to?.name} ({pnrData.to?.code})
           </strong>
-          <span className="text-zinc-300">|</span>
-          <span className="font-bold text-[#EA580C]">{shownDate}</span>
+        </div>
+
+        {/* Date + Mobile Saved Pass Tag */}
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FFF7ED] text-[#EA580C] border border-[#FED7AA]">
+            <CalendarBlank weight="bold" className="w-3 h-3" />
+            {shownDate}
+          </span>
+          {isSavedPass && (
+            <span className="inline-flex sm:hidden items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <BookmarkSimple weight="fill" className="w-2.5 h-2.5" />
+              Auto-clears after trip
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Passenger Status + Coach/Seat Pills */}
+      {/* Passenger Status + Coach/Seat Pills: Full-width aligned rows on mobile, inline pills on desktop */}
       <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
           {(pnrData.passengers || []).map((p) => {
             const seatText = formatPassengerSeatLabel(p);
             return (
               <div
                 key={p.number}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
+                className={`w-full sm:w-auto flex sm:inline-flex items-center justify-between sm:justify-start gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${getPassengerBadgeStyle(
                   p
                 )}`}
               >
-                {p.isConfirmed ? (
-                  <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                ) : p.isRac ? (
-                  <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>P{p.number}:</span>
-                <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
-                  {p.currentStatus}
-                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  {p.isConfirmed ? (
+                    <CheckCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                  ) : p.isRac ? (
+                    <Clock weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <WarningCircle weight="fill" className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>P{p.number}:</span>
+                  <span style={{ fontFamily: '"Spline Sans Mono", monospace' }}>
+                    {p.currentStatus}
+                  </span>
+                </div>
+
                 {seatText && (
                   <span
-                    className="ml-0.5 px-1.5 py-0.5 rounded-md bg-white/85 text-[#111827] border border-emerald-200/80 text-[11px]"
+                    className="px-2 py-0.5 rounded-md bg-white text-[#111827] border border-emerald-200 text-[11px] whitespace-nowrap"
                     style={{ fontFamily: '"Spline Sans Mono", monospace' }}
                   >
                     {seatText}
@@ -257,15 +278,15 @@ function PnrTicketCard({
 
       {/* Rescue Trigger Bar — shown only when Waitlisted or RAC */}
       {pnrData.needsRescue && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-zinc-200/80">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-zinc-200/80">
           <p className="text-xs font-semibold text-[#111827]">{pnrData.rescueReason}</p>
 
           <button
             type="button"
             onClick={() => onRescue(pnrData)}
-            className="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs"
           >
-            <Sparkle weight="fill" className="w-4 h-4" />
+            <Sparkle weight="fill" className="w-4 h-4 shrink-0" />
             <span>
               Launch Backup Rail + Bus Plan ({pnrData.from?.code} → {pnrData.to?.code})
             </span>
@@ -377,33 +398,33 @@ export default function PnrRescueRadar({ onRescuePnr }) {
   })();
 
   return (
-    <div className="bg-white/95 backdrop-blur-xs rounded-2xl sm:rounded-3xl border border-zinc-200 shadow-sm p-3.5 sm:p-5 space-y-3">
+    <div className="bg-white/95 backdrop-blur-xs rounded-2xl sm:rounded-3xl border border-zinc-200 shadow-sm p-3.5 sm:p-5 space-y-3.5">
       {/* Compact Header + Inline PNR Form */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-2.5">
+        <div className="flex items-start sm:items-center gap-2.5 pr-6 sm:pr-0">
           <div className="w-9 h-9 rounded-xl bg-[#111827] text-[#F97316] flex items-center justify-center shrink-0">
             <Ticket weight="duotone" className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <h3
                 className="text-sm sm:text-base font-extrabold text-[#111827]"
                 style={{ fontFamily: '"Red Hat Display", sans-serif' }}
               >
                 PNR Waitlist Rescue Radar
               </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA] whitespace-nowrap">
                 Auto-Saves Pass
               </span>
             </div>
-            <p className="text-xs text-zinc-500">
+            <p className="text-[11px] sm:text-xs text-zinc-500 mt-0.5 leading-relaxed">
               Check any 10-digit PNR — it saves as a quick boarding pass until your journey finishes, and builds a backup Rail + Bus route if Waitlisted.
             </p>
           </div>
         </div>
 
         <form onSubmit={(e) => handleCheckPnr(e, false)} className="flex items-center gap-2 w-full lg:w-auto">
-          <div className="relative flex-1 lg:w-56">
+          <div className="relative flex-1 min-w-0 lg:w-56">
             <input
               type="text"
               inputMode="numeric"
@@ -414,7 +435,7 @@ export default function PnrRescueRadar({ onRescuePnr }) {
                 if (error) setError('');
               }}
               placeholder="Enter 10-digit PNR..."
-              className="w-full h-10 pl-3.5 pr-8 rounded-xl border border-zinc-300 focus:border-[#F97316] focus:ring-2 focus:ring-[#F97316]/20 outline-none text-xs sm:text-sm font-bold text-[#111827] tracking-wider"
+              className="w-full h-10 pl-3 pr-8 rounded-xl border border-zinc-300 focus:border-[#F97316] focus:ring-2 focus:ring-[#F97316]/20 outline-none text-xs sm:text-sm font-bold text-[#111827] tracking-wider"
               style={{ fontFamily: '"Spline Sans Mono", monospace' }}
             />
             {pnrInput && (
@@ -435,7 +456,7 @@ export default function PnrRescueRadar({ onRescuePnr }) {
           <button
             type="submit"
             disabled={loading || pnrInput.length !== 10}
-            className="h-10 px-4 rounded-xl bg-[#111827] hover:bg-black disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+            className="h-10 px-3.5 sm:px-4 rounded-xl bg-[#111827] hover:bg-black disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition cursor-pointer"
           >
             <MagnifyingGlass weight="bold" className="w-3.5 h-3.5 text-[#F97316]" />
             <span>{loading ? 'Checking...' : 'Check PNR'}</span>
