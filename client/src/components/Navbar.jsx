@@ -156,16 +156,16 @@ export default function Navbar({
         <div
           className={`pointer-events-auto max-w-7xl 2xl:max-w-[1440px] mx-auto rounded-none sm:rounded-3xl lg:rounded-full border-b sm:border transition-all duration-300 ${
             scrolled
-              ? 'bg-white/95 backdrop-blur-xl border-zinc-200/90 py-1.5 sm:py-2 px-3 sm:px-5 lg:px-6 shadow-sm sm:shadow-[0_18px_38px_-12px_rgba(17,24,39,0.18),0_6px_16px_-4px_rgba(249,115,22,0.12),inset_0_1px_0_rgba(255,255,255,1)]'
-              : 'bg-white/95 sm:bg-white/92 backdrop-blur-lg border-zinc-200/80 py-1.5 sm:py-2.5 px-3 sm:px-5 lg:px-6 shadow-2xs sm:shadow-[0_12px_30px_-10px_rgba(17,24,39,0.12),0_4px_12px_-3px_rgba(249,115,22,0.08),inset_0_1px_0_rgba(255,255,255,0.95)]'
+              ? 'bg-white/95 backdrop-blur-xl border-zinc-200/90 py-1.5 sm:py-2 px-2.5 sm:px-5 lg:px-6 shadow-sm sm:shadow-[0_18px_38px_-12px_rgba(17,24,39,0.18),0_6px_16px_-4px_rgba(249,115,22,0.12),inset_0_1px_0_rgba(255,255,255,1)]'
+              : 'bg-white/95 sm:bg-white/92 backdrop-blur-lg border-zinc-200/80 py-1.5 sm:py-2.5 px-2.5 sm:px-5 lg:px-6 shadow-2xs sm:shadow-[0_12px_30px_-10px_rgba(17,24,39,0.12),0_4px_12px_-3px_rgba(249,115,22,0.08),inset_0_1px_0_rgba(255,255,255,0.95)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-3">
             {/* Left: Borderless Transparent RailRoad Logo */}
             <button
               type="button"
               onClick={onNavigateWelcome}
-              className="inline-flex items-center bg-transparent p-0 border-0 shadow-none hover:scale-[1.02] active:scale-[0.98] transition-transform duration-200 cursor-pointer shrink-0 focus:outline-none min-h-[36px] sm:min-h-[40px]"
+              className="inline-flex items-center bg-transparent p-0 border-0 shadow-none hover:scale-[1.02] active:scale-[0.98] transition-transform duration-200 cursor-pointer shrink-0 focus:outline-none h-9 sm:min-h-[40px]"
             >
               <img
                 src="/logo.png"
@@ -225,32 +225,33 @@ export default function Navbar({
               })}
             </nav>
 
-            {/* Right: Public PNR Radar + Tactile Utility Capsules + Jet-Black/Orange Sign-In */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Right: Uniform-Height Controls (36px on Mobile, 40px on Desktop) */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onOpenPnrModal}
                 aria-label="Check PNR Status"
-                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-full bg-[#FFF7ED] hover:bg-[#F97316] text-[#C2410C] hover:text-white border border-[#FDBA74] hover:border-[#F97316] text-xs font-bold shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer group"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full bg-[#FFF7ED] hover:bg-[#F97316] text-[#C2410C] hover:text-white border border-[#FDBA74] hover:border-[#F97316] text-xs font-bold whitespace-nowrap shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer shrink-0 group"
               >
                 <MagnifyingGlass
                   weight="bold"
                   className="w-3.5 h-3.5 text-[#F97316] group-hover:text-white shrink-0 transition-colors"
                 />
-                <span>PNR Status</span>
+                <span className="sm:hidden">PNR</span>
+                <span className="hidden sm:inline">PNR Status</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenBookings}
                 aria-label="Saved Bookings"
-                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3.5 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-full bg-zinc-50 hover:bg-[#FFF7ED] text-zinc-700 hover:text-[#C2410C] border border-zinc-200/90 hover:border-[#FDBA74] text-xs font-semibold shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer"
+                className="relative inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full bg-zinc-50 hover:bg-[#FFF7ED] text-zinc-700 hover:text-[#C2410C] border border-zinc-200/90 hover:border-[#FDBA74] text-xs font-semibold whitespace-nowrap shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer shrink-0"
               >
                 <Ticket weight="duotone" className="w-4 h-4 text-[#F97316] shrink-0" />
                 <span className="hidden sm:inline">Bookings</span>
                 {user && savedCount > 0 && (
                   <span
-                    className="inline-flex items-center justify-center min-w-[17px] sm:min-w-[20px] h-4 sm:h-5 px-1 sm:px-1.5 rounded-full bg-[#F97316] text-white text-[10px] sm:text-[11px] font-bold tabular-nums shadow-2xs"
+                    className="absolute -top-1 -right-1 sm:static inline-flex items-center justify-center min-w-[16px] sm:min-w-[20px] h-4 sm:h-5 px-1 sm:px-1.5 rounded-full bg-[#F97316] text-white text-[10px] sm:text-[11px] font-bold tabular-nums shadow-2xs"
                     style={{ fontFamily: '"Spline Sans Mono", monospace' }}
                   >
                     {savedCount}
@@ -262,7 +263,7 @@ export default function Navbar({
                 type="button"
                 onClick={onOpenHelp}
                 aria-label="Help"
-                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:px-3 sm:py-2 sm:min-h-[40px] rounded-full bg-zinc-50 hover:bg-zinc-100 text-zinc-600 hover:text-[#111827] border border-zinc-200/90 text-xs font-semibold shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:h-10 md:px-3 rounded-full bg-zinc-50 hover:bg-zinc-100 text-zinc-600 hover:text-[#111827] border border-zinc-200/90 text-xs font-semibold whitespace-nowrap shadow-2xs hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer shrink-0"
               >
                 <Question weight="duotone" className="w-4 h-4 text-zinc-500 shrink-0" />
                 <span className="hidden md:inline">Help</span>
@@ -274,7 +275,7 @@ export default function Navbar({
                     type="button"
                     onClick={onOpenAccount}
                     aria-label="Account"
-                    className="inline-flex items-center justify-center gap-1.5 p-1 min-[420px]:pl-1.5 min-[420px]:pr-3 sm:pr-4 sm:py-1.5 min-h-[36px] sm:min-h-[40px] rounded-full bg-[#111827] hover:bg-black text-white border border-zinc-800 shadow-[0_6px_14px_-4px_rgba(17,24,39,0.4)] hover:shadow-[0_10px_22px_-4px_rgba(249,115,22,0.35)] hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 p-1 min-[420px]:pl-1.5 min-[420px]:pr-3 sm:pr-4 rounded-full bg-[#111827] hover:bg-black text-white border border-zinc-800 shadow-[0_6px_14px_-4px_rgba(17,24,39,0.4)] hover:shadow-[0_10px_22px_-4px_rgba(249,115,22,0.35)] hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer shrink-0"
                   >
                     {user.photoURL && !avatarError ? (
                       <img
@@ -298,7 +299,7 @@ export default function Navbar({
                     type="button"
                     disabled={signingIn}
                     onClick={onSignIn}
-                    className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2.5 min-h-[36px] sm:min-h-[40px] rounded-full bg-[#111827] hover:bg-black text-white text-xs font-semibold border border-zinc-800 shadow-[0_6px_14px_-4px_rgba(17,24,39,0.4)] hover:shadow-[0_10px_22px_-4px_rgba(249,115,22,0.35)] hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer disabled:opacity-60 shrink-0"
+                    className="inline-flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 px-3 sm:px-4 rounded-full bg-[#111827] hover:bg-black text-white text-xs font-semibold border border-zinc-800 shadow-[0_6px_14px_-4px_rgba(17,24,39,0.4)] hover:shadow-[0_10px_22px_-4px_rgba(249,115,22,0.35)] hover:-translate-y-0.5 active:scale-95 transition-all duration-200 cursor-pointer disabled:opacity-60 shrink-0"
                   >
                     <UserCircle weight="fill" className="w-4 h-4 text-[#F97316] shrink-0" />
                     <span className="whitespace-nowrap">
